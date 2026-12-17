@@ -1,0 +1,529 @@
+{#-
+DRE gerencial da Fast — V6 (19/11/2026, PLANO_relatorio_dre_co_cc.md). A DRE do
+mes sai SEMPRE completa e a pagina filtra so por COMPRA ORDEM e CENTRO DE CUSTO
+(a classificacao vem do dbt; nenhuma regra aqui). Contexto:
+relatorios/dre_loja/dados.py::montar_contexto().
+
+O HTML nasce com a DRE inteira (Jinja) e o JavaScript do fim da pagina recalcula
+tudo a partir da ilha de dados (<script id="ilha">) quando os filtros mudam: cada
+elemento com data-x="<id>" recebe o valor do id (conta k<n>, subgrupo n3_*,
+gaveta n2_*, bloco b_*, subtotal s_*, despesa, margem, cob). Os documentos de uma
+conta so sao desenhados quando ela e aberta (100 por vez, por |valor|), seguindo
+os filtros. A linha entra se a CO E o CC dela estao marcados.
+
+Filtros (16/12/2026, PLANO_relatorio_dre_filtros_ligados.md): cada lista mostra so as
+opcoes com valor na selecao da OUTRA (marcado so o CC_X, a lista de CO traz as que tem
+valor nele). A opcao escondida guarda a marca. A chave "Rateios" tira os rateios da
+pagina e das somas; elemento com data-rat="com" so aparece com eles, "sem" so sem eles.
+
+Apresentacao (decisoes do usuario de 19/10/2026, mantidas): credito - debito
+(receita positiva; CMV e despesa negativos); negativo SEMPRE vermelho (classe
+crit — nunca .neg, que e verde no CSS compartilhado); sem travessao em texto
+corrido; demonstrativo em quatro niveis (bloco > gaveta > subgrupo > conta),
+todos fechados ao abrir. CSS proprio com prefixo dre (o _estilos.css e
+compartilhado com os outros relatorios).
+
+Rateios (10/12/2026): vem de uma fato a parte (fato_dre_rateios) e tem bloco proprio
+(b.rateios), com um no por tipo de rateio direto abaixo do bloco; o tipo abre as
+linhas digitadas no SAP (nome do rateio, CO e CC ao lado do valor), desenhadas pelo
+mesmo caminho dos documentos de uma conta. Outras receitas operacionais (o item
+3.1.4) e um bloco comum, entre o CMV e o lucro bruto.
+-#}
+{% from "_componentes.html.j2" import tile %}
+{% macro m(v) %}<span class="{% if v is not none and v < -0.005 %}crit{% elif v is not none and v|abs < 0.005 %}dreZero{% endif %}">{{ v|moeda }}</span>{% endmacro %}
+{% macro mx(v, id) %}<b class="dreVal{% if v is not none and v < -0.005 %} crit{% elif v is not none and v|abs < 0.005 %} dreZero{% endif %}" data-x="{{ id }}">{{ v|moeda }}</b>{% endmacro %}
+{% macro dim(id, titulo, opcoes) %}
+<details class="dreDim" data-dim="{{ id }}">
+  <summary>{{ titulo }} <span class="dreDimConta" data-conta="{{ id }}">todas</span></summary>
+  <div class="dreDimBody">
+    <input class="dreDimBusca" type="search" placeholder="buscar código ou nome" data-busca="{{ id }}">
+    <div class="dreDimAcoes"><button type="button" data-todas="{{ id }}">marcar todas</button>
+      <button type="button" data-nenhuma="{{ id }}">desmarcar todas</button></div>
+    <div class="dreDimLista" data-lista="{{ id }}">
+      {% for o in opcoes %}
+      <label data-texto="{{ (o[0] ~ ' ' ~ o[1])|lower }}"><input type="checkbox" checked autocomplete="off" data-i="{{ loop.index0 }}">
+        <span class="mono">{{ o[0] }}</span> <span class="mutd">{{ o[1] }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="dreDimNota" data-nota="{{ id }}" hidden></div>
+  </div>
+</details>
+{% endmacro %}
+{% macro tabela_resumo(id, titulo, linhas) %}
+<div class="twrap">
+<table class="nowrap dreRes">
+  <thead><tr><th>{{ titulo }}</th><th class="numc">Receita líquida</th><th class="numc">Lucro bruto</th>
+    <th class="numc">Despesa</th><th class="numc">Resultado</th></tr></thead>
+  <tbody id="{{ id }}">
+  {% for r in linhas %}
+    <tr><td><span class="mono">{{ r.codigo }}</span> <span class="mutd">{{ r.nome }}</span></td>
+      <td class="numc">{{ m(r.receita_liquida) }}</td><td class="numc">{{ m(r.lucro_bruto) }}</td>
+      <td class="numc">{{ m(r.despesa) }}</td><td class="numc"><b>{{ m(r.resultado) }}</b></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DRE {{ per.rotulo }} · Fast</title>
+<style>
+{% include "_estilos.css" %}
+</style>
+<style>
+.dreLogo{display:block;height:32px;width:auto;margin:0 0 18px}
+.dreLogo .dreLogoInk{fill:var(--ink)}
+[hidden]{display:none !important}
+.dreAviso{margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--accent);background:var(--card);
+  border-radius:6px;font-size:13.5px;color:var(--mutd)}
+.dreZero{color:var(--mutd);opacity:.7}
+/* filtros */
+.dreFil{position:sticky;top:0;z-index:5;margin:22px 0 6px;padding:10px 14px;border:1px solid var(--hair);
+  border-left:4px solid var(--accent);border-radius:10px;background:var(--card);
+  box-shadow:0 2px 8px color-mix(in srgb,var(--ink) 8%,transparent)}
+.dreFilTopo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dreFilTit{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--accent-ink);font-weight:600}
+.dreFilResumo{margin-top:6px;font-size:13px;color:var(--mutd)}
+.dreFilResumo b{color:var(--ink)}
+details.dreDim{position:relative}
+details.dreDim>summary{list-style:none;cursor:pointer;padding:5px 11px;border:1px solid var(--hair);
+  border-radius:99px;font-size:13px;background:var(--paper);white-space:nowrap}
+details.dreDim>summary::-webkit-details-marker{display:none}
+details.dreDim>summary::after{content:" \25BE";color:var(--mutd)}
+details.dreDim.dreDimOn>summary{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.dreDimConta{color:var(--mutd);font-size:12px;margin-left:4px}
+.dreDimBody{position:absolute;left:0;top:calc(100% + 6px);z-index:6;width:min(380px,88vw);padding:10px;
+  border:1px solid var(--hair);border-radius:8px;background:var(--card);
+  box-shadow:0 6px 18px color-mix(in srgb,var(--ink) 16%,transparent)}
+.dreDimBusca{width:100%;padding:6px 8px;margin-bottom:6px;font:inherit;font-size:13px;color:var(--ink);
+  background:var(--paper);border:1px solid var(--hair);border-radius:6px}
+.dreDimAcoes{display:flex;gap:6px;margin-bottom:6px}
+.dreDimLista{max-height:300px;overflow:auto;display:flex;flex-direction:column;gap:1px}
+.dreDimLista label{display:flex;align-items:baseline;gap:7px;font-size:13px;padding:3px 4px;border-radius:5px;cursor:pointer}
+.dreDimLista label:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.dreDimNota{margin-top:6px;padding-top:6px;border-top:1px solid var(--hair);font-size:12px;color:var(--mutd)}
+.dreChave{display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:5px 11px;border:1px solid var(--hair);
+  border-radius:99px;font-size:13px;background:var(--paper);white-space:nowrap}
+.dreChave.dreDimOn{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.dreChave input{margin:0}
+.dreFil button{font:inherit;font-size:12.5px;padding:4px 10px;border:1px solid var(--hair);border-radius:6px;
+  background:var(--paper);color:var(--ink);cursor:pointer}
+/* demonstrativo */
+.dre{background:var(--card);border:1px solid var(--hair);border-radius:8px;padding:6px 0}
+.dre details>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;
+  padding:6px 14px;border-radius:6px}
+.dre details>summary::-webkit-details-marker{display:none}
+.dre details>summary:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.dre details>summary::before{content:"\25B8";color:var(--mutd);font-size:11px;width:10px;flex:none}
+.dre details[open]>summary::before{content:"\25BE"}
+.dreTit{flex:1;min-width:0}
+.dreVal{font-variant-numeric:tabular-nums;white-space:nowrap}
+details.dreN1>summary{font-weight:650;font-size:15.5px}
+details.dreN2{margin-left:14px} details.dreN2>summary{font-weight:600}
+details.dreN3{margin-left:28px}
+details.dreN4{margin-left:42px} details.dreN4>summary{font-size:14px}
+details.dreN4.dreRat{margin-left:14px}
+.dreCod{font-size:12.5px;color:var(--mutd);font-family:"Cascadia Mono",ui-monospace,Consolas,monospace;margin-right:6px}
+.dreChip{font-size:11px;padding:1px 7px;border-radius:99px;background:var(--chipbg);color:var(--mutd);margin-left:6px;font-weight:500}
+.dreSub{display:flex;align-items:baseline;gap:10px;margin:4px 0;padding:9px 14px 9px 38px;
+  border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);font-weight:700;
+  background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.dreSub span{flex:1}
+.dreVazio{margin-left:52px;padding:4px 14px 8px;font-size:13px;color:var(--mutd)}
+.dreDocs{margin:2px 14px 10px 66px;font-size:13px}
+.dreDocsTopo{color:var(--mutd);margin:4px 0}
+.dreDoc{display:grid;grid-template-columns:44px 1fr auto auto;gap:4px 12px;padding:4px 0;border-top:1px dashed var(--hair);align-items:baseline}
+.dreDoc .dt{color:var(--mutd);font-variant-numeric:tabular-nums}
+.dreDoc .nt{grid-column:2/5;color:var(--mutd);font-size:12.5px;margin-top:-2px}
+.dreDoc .cc{color:var(--mutd);font-size:12px;white-space:nowrap}
+.dreDoc .vl{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.dreMais{margin-top:6px}
+.dreMemo{margin:2px 14px 10px 66px;font-size:13px;color:var(--mutd)}
+.dreRes td{vertical-align:baseline}
+.dreMetodo{font-size:14px;color:var(--ink)}
+.dreMetodo li{margin:4px 0}
+@media (max-width:640px){details.dreN2{margin-left:6px} details.dreN3{margin-left:12px}
+  details.dreN4{margin-left:18px} details.dreN4.dreRat{margin-left:6px} .dreDocs,.dreMemo{margin-left:20px}
+  .dreDoc{grid-template-columns:40px 1fr auto} .dreDoc .cc{display:none}}
+@media print{.dreFil{position:static;box-shadow:none} .dreDimBody,.dreFil button{display:none !important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  {% include "_logo_fast.html.j2" %}
+  <div class="eyebrow">DRE gerencial · Fast</div>
+  <h1>DRE de {{ per.rotulo }}</h1>
+  <div class="meta">Competência {{ per.mes }} (mês da data do documento) · gerado em
+    {{ gerado_em.strftime('%d/%m/%Y %H:%M') }} · {{ qtd_documentos|num }} documentos no detalhe</div>
+  {% for a in avisos %}<p class="dreAviso">{{ a }}</p>{% endfor %}
+</header>
+
+<section class="dreFil" id="filtros">
+  <div class="dreFilTopo">
+    <span class="dreFilTit">Filtros</span>
+    {{ dim("co", "Compra ordem", opcoes_co) }}
+    {{ dim("cc", "Centro de custo", opcoes_cc) }}
+    <label class="dreChave" id="chaveRateios"><input type="checkbox" checked autocomplete="off" data-rateios> Mostrar rateios</label>
+    <button type="button" data-limpar>mostrar a DRE completa</button>
+  </div>
+  <div class="dreFilResumo" id="filResumo">DRE completa: todas as compras ordem e todos os centros de custo.</div>
+</section>
+
+<div class="tiles">
+  <div class="tile"><small>Receita líquida</small>{{ mx(totais.receita_liquida, "s_rl") }}
+    <span class="sub">receita bruta menos cancelamentos, devoluções, estorno de receita e impostos sobre venda</span></div>
+  <div class="tile"><small>Lucro bruto</small>{{ mx(totais.lucro_bruto, "s_lb") }}
+    <span class="sub">margem <span data-x="margem" data-t="pct">{{ margem_bruta|pct if margem_bruta is not none else "—" }}</span> da receita líquida · com o frete e a bonificação</span></div>
+  <div class="tile"><small>Despesa</small>{{ mx(totais.despesa_total, "despesa") }}
+    <span class="sub">custos diretos, despesas operacionais, outras despesas<span data-rat="com"> e rateios</span><span data-rat="sem" hidden>, sem os rateios</span></span></div>
+  <div class="tile"><small>Resultado do período</small>{{ mx(totais.resultado, "s_rp") }}
+    <span class="sub">a DRE inteira da seleção<span data-rat="sem" hidden>, sem os rateios</span></span></div>
+  <div class="tile"><small>Cobertura do CMV</small>
+    <b class="dreVal" data-x="cob" data-t="pct">{{ cobertura_cmv.pct|pct if cobertura_cmv.pct is not none else "—" }}</b>
+    <span class="sub">receita com margem na nota ÷ receita bruta + cancelamento</span></div>
+</div>
+
+<h2>Demonstrativo</h2>
+<div class="dre" id="dre">
+{% for b in blocos %}
+  {% if b.tipo == "subtotal" %}
+  <div class="dreSub"><span>{{ b.rotulo }}</span>{{ mx(b.valor, "s_" ~ b.id) }}</div>
+  {% else %}
+  <details class="dreN1"{% if b.rateios %} data-rat="com"{% endif %}>
+    <summary><span class="dreTit">{{ b.rotulo }}{% if b.chip %}<span class="dreChip">{{ b.chip }}</span>{% endif %}</span>{{ mx(b.valor, "b_" ~ b.id) }}</summary>
+    {% if b.rateios %}
+    {% if not b.tipos %}<div class="dreVazio">Sem rateio no mês.</div>{% endif %}
+    {% for c in b.tipos %}
+    <details class="dreN4 dreRat" data-no="k{{ c.k }}" data-k="{{ c.k }}">
+      <summary><span class="dreTit">{{ c.nome }}</span>{{ mx(c.valor, "k" ~ c.k) }}</summary>
+      <div class="dreDocs" data-docs="{{ c.k }}"><noscript>As linhas aparecem com JavaScript.</noscript></div>
+    </details>
+    {% endfor %}
+    {% elif not b.gavetas %}
+    <div class="dreVazio">{% if b.despesa and not per.tem_despesa %}A despesa da DRE começa em 08/2026.{% else %}Sem lançamento no mês.{% endif %}</div>
+    {% endif %}
+    {% for g in b.gavetas %}
+    <details class="dreN2" data-no="{{ g.id }}">
+      <summary><span class="dreTit"><span class="dreCod">{{ g.codigo }}</span>{{ g.nome }}</span>{{ mx(g.valor, g.id) }}</summary>
+      {% for s in g.subgrupos %}
+      <details class="dreN3" data-no="{{ s.id }}">
+        <summary><span class="dreTit"><span class="dreCod">{{ s.codigo }}</span>{{ s.nome }}</span>{{ mx(s.valor, s.id) }}</summary>
+        {% for c in s.contas %}
+        <details class="dreN4" data-no="k{{ c.k }}" data-k="{{ c.k }}">
+          <summary><span class="dreTit"><span class="dreCod">{{ c.conta }}</span>{{ c.nome }}{% if c.estimativa %}<span class="dreChip">{{ "estimada" if c.linha == "receita_bonificacao" else "calculado" }}</span>{% endif %}</span>{{ mx(c.valor, "k" ~ c.k) }}</summary>
+          <div class="{{ 'dreDocs' if c.docs else 'dreMemo' }}" data-docs="{{ c.k }}"><noscript>Os documentos aparecem com JavaScript.</noscript></div>
+        </details>
+        {% endfor %}
+      </details>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </details>
+  {% endif %}
+{% endfor %}
+</div>
+
+<h2>Por compra ordem</h2>
+<p class="meta">Segue os filtros. A receita leva a compra ordem da nota (a da loja que faturou no varejo e em obras; CO_ATA ou CO_TEL no atacado); a despesa, a da linha.</p>
+{{ tabela_resumo("resCo", "Compra ordem", resumo_co) }}
+
+<h2>Por centro de custo</h2>
+<p class="meta">Segue os filtros. A receita leva o centro de custo da nota (CC_DLJ no varejo, CC_OBR em obras, CC_ATA no atacado, CC_FRQ em franquias, CC_PRG no Paraguai); a despesa, o da linha.</p>
+{{ tabela_resumo("resCc", "Centro de custo", resumo_cc) }}
+
+<h2>Como ler</h2>
+<ul class="dreMetodo">
+  <li>Fonte: a DRE oficial do DW (mart_financeiro.fato_dre_lojas), reconstruída às 06:00. Competência é o mês da data do documento (TaxDate). Valores em crédito menos débito: receita positiva, CMV e despesa negativos (em vermelho).</li>
+  <li>Os filtros só mostram ou escondem linhas: cada linha da DRE tem uma compra ordem e um centro de custo, e entra se os dois estiverem marcados. SEM_CO e SEM_CC são as linhas sem preenchimento. Cada lista mostra só as opções que têm valor com o que está marcado na outra.</li>
+  <li>Receita: a venda das notas, com cancelamentos e devoluções; intercompany e notas de teste ficam fora. Cada nota recebe a compra ordem e o centro de custo pelo canal dela: no varejo e em obras, a compra ordem da loja que faturou (com CC_DLJ ou CC_OBR); no atacado, CO_ATA (CO_TEL na televendas) com CC_ATA; em franquias, CO_FRANQ com CC_FRQ; no Paraguai, CO_PRG com CC_PRG.</li>
+  <li>Receita líquida: a receita bruta menos os cancelamentos, as devoluções, o estorno de receita e os impostos sobre venda. As outras receitas operacionais (frete e bonificação) têm bloco próprio, depois do CMV. O lucro bruto é a receita líquida, menos o CMV, mais as outras receitas operacionais.</li>
+  <li>Estorno de receita e impostos sobre venda (ICMS, COFINS e PIS): os lançamentos do financeiro nessas contas, com a compra ordem e o centro de custo de cada linha. No estorno de receita entra o lançamento manual; nos impostos, a nota de entrada da guia de recolhimento e o lançamento manual. O imposto destacado em cada nota de venda não entra.</li>
+  <li>CMV calculado: quantidade × preço ÷ margem de cada linha de nota; linha sem margem não entra (veja a cobertura). Segue a compra ordem e o centro de custo da nota. O detalhe por item fica no DW (fato_dre_lojas_detalhe).</li>
+  {% if bonificacao_estimada %}<li>Bonificação estimada: um percentual sobre a receita das classes de bonificação; não tem documento.</li>
+  {% else %}<li>Bonificação: os lançamentos manuais na conta de bonificações da contabilidade, com a compra ordem e o centro de custo de cada linha.</li>{% endif %}
+  <li>Despesa: a cópia do relatório "DRE por linha" do SAP (nota de entrada, esboço de nota ainda não lançado e lançamento manual), com a compra ordem e o centro de custo da linha (a correção de cabeçalho da nota vale no lugar). Nota parcelada de acordo judicial ou IPTU cai no mês de vencimento de cada parcela.</li>
+  <li>Rateios: o custo de gerência que o financeiro divide pelas unidades e digita no SAP, nos tipos CSC, Japeri e gerência comercial. Têm bloco próprio, depois de Outras despesas, entram como despesa e somam no resultado. Cada linha traz o nome dado ao rateio, a compra ordem e o centro de custo digitados. A tabela do SAP guarda só o mês, sem ano: o rateio de um mês vale para esse mês em qualquer ano. Com "Mostrar rateios" desmarcado, o bloco some e o valor dele sai da despesa, do resultado e das tabelas por compra ordem e por centro de custo.</li>
+  <li>Fora da DRE: a fábrica (CC_FAB, CO_FAB, CO_MAX, CO_CCN e a loja 49 de novembro/2026 em diante), nota de receita sem kit, conta de compensação, esboço recusado na alçada, nota de compra cancelada, o lançamento manual que foi estornado e o estorno dele (em qualquer mês), o imposto destacado nas notas de venda e as contas fora da DRE (descontos, arredondamento, taxa CSC).</li>
+</ul>
+
+</div>
+<script type="application/json" id="ilha">{{ ilha_json|safe }}</script>
+<script>
+(function () {
+  "use strict";
+  var D = JSON.parse(document.getElementById("ilha").textContent);
+  var BRL = new Intl.NumberFormat("pt-BR", {style: "currency", currency: "BRL"});
+  var POR_VEZ = 100;
+  // os blocos que cada subtotal acumula (rl = receita líquida, lb = lucro bruto, rp = resultado)
+  var SOMA = {};
+  D.blocos.forEach(function (b) { if (b.soma) SOMA[b.id] = b.soma; });
+  var sel = {co: new Set(D.co.map(function (_, i) { return i; })),
+             cc: new Set(D.cc.map(function (_, i) { return i; }))};
+  var rateios = true;   // a chave "Mostrar rateios"
+  // a posição da CO e do CC na célula [conta, co, cc, valor, base]
+  var POS = {co: 1, cc: 2}, OUTRA = {co: "cc", cc: "co"};
+  // as opções com valor no mês: só elas entram nas listas
+  var TEM = {co: new Set(), cc: new Set()};
+  D.cel.forEach(function (c) { TEM.co.add(c[1]); TEM.cc.add(c[2]); });
+  var docsPorConta = new Map();
+  D.doc.forEach(function (d, i) {
+    if (!docsPorConta.has(d[0])) docsPorConta.set(d[0], []);
+    docsPorConta.get(d[0]).push(i);
+  });
+
+  function moeda(v) { return BRL.format(Math.abs(v) < 0.005 ? 0 : v); }
+  function pct(v) {
+    return v == null ? "—" : v.toLocaleString("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1}) + "%";
+  }
+  function el(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+  function visivel(co, cc) { return sel.co.has(co) && sel.cc.has(cc); }
+  function ativa(c) { return rateios || D.contas[c[0]][3] !== "rateio"; }
+
+  // As opções que a lista mostra: as que têm valor com o que está marcado na outra. A outra
+  // sem nada marcado não restringe (senão "desmarcar todas" esvaziaria as duas listas). Se
+  // nenhuma das marcadas sobrar, elas continuam à vista: é o que o leitor precisa desmarcar.
+  function opcoesVisiveis(dim) {
+    var i = POS[dim], o = OUTRA[dim], vis = new Set();
+    var livre = !Array.from(TEM[o]).some(function (x) { return sel[o].has(x); });
+    D.cel.forEach(function (c) {
+      if (ativa(c) && (livre || sel[o].has(c[POS[o]]))) vis.add(c[i]);
+    });
+    var marcadas = Array.from(TEM[dim]).filter(function (x) { return sel[dim].has(x); });
+    if (!marcadas.some(function (x) { return vis.has(x); })) marcadas.forEach(function (x) { vis.add(x); });
+    return vis;
+  }
+  // O estado de um filtro: o que está à vista, quantas dessas estão marcadas e se ele deixa
+  // passar tudo (nenhuma opção com valor está desmarcada, à vista ou não).
+  function estado(dim) {
+    var vis = opcoesVisiveis(dim);
+    var marcadas = Array.from(vis).filter(function (x) { return sel[dim].has(x); }).sort(function (a, b) { return a - b; });
+    return {vis: vis, marcadas: marcadas,
+            tudo: D.cel.every(function (c) { return !ativa(c) || sel[dim].has(c[POS[dim]]); })};
+  }
+
+  function somar() {
+    var v = {}, baseCmv = 0, rbc = 0, baseBon = 0, por = {co: new Map(), cc: new Map()};
+    function add(id, x) { v[id] = (v[id] || 0) + x; }
+    function acc(m, i, bloco, x) {
+      var a = m.get(i);
+      if (!a) { a = {rl: 0, lb: 0, despesa: 0, rp: 0}; m.set(i, a); }
+      if (SOMA.rl.indexOf(bloco) >= 0) a.rl += x;
+      if (SOMA.lb.indexOf(bloco) >= 0) a.lb += x;
+      if (D.despesa.indexOf(bloco) >= 0) a.despesa += x;
+      a.rp += x;
+    }
+    D.cel.forEach(function (c) {
+      if (!ativa(c) || !visivel(c[1], c[2])) return;
+      var meta = D.contas[c[0]], x = c[3];
+      add("k" + c[0], x); add(meta[0], x); add(meta[1], x); add("b_" + meta[2], x);
+      if (meta[3] === "cmv") baseCmv += c[4];
+      if (meta[3] === "receita_bruta" || meta[3] === "cancelamento") rbc += x;
+      if (meta[3] === "receita_bonificacao") baseBon += c[4];
+      acc(por.co, c[1], meta[2], x); acc(por.cc, c[2], meta[2], x);
+    });
+    D.blocos.forEach(function (b) {
+      if (b.soma) v["s_" + b.id] = b.soma.reduce(function (a, x) { return a + (v["b_" + x] || 0); }, 0);
+    });
+    v.despesa = D.despesa.reduce(function (a, x) { return a + (v["b_" + x] || 0); }, 0);
+    v.margem = (v.s_rl || 0) > 0.005 ? v.s_lb / v.s_rl * 100 : null;
+    v.cob = rbc > 0.005 ? baseCmv / rbc * 100 : null;
+    return {v: v, por: por, baseBon: baseBon};
+  }
+
+  function tabela(id, mapa, opcoes) {
+    var corpo = document.getElementById(id), linhas = [];
+    mapa.forEach(function (a, i) {
+      if (Math.abs(a.rl) < 0.005 && Math.abs(a.lb) < 0.005 && Math.abs(a.despesa) < 0.005 && Math.abs(a.rp) < 0.005) return;
+      linhas.push({o: opcoes[i], a: a});
+    });
+    linhas.sort(function (x, y) {
+      return (Math.abs(y.a.rl) - Math.abs(x.a.rl)) || (Math.abs(y.a.rp) - Math.abs(x.a.rp)) || (x.o[0] < y.o[0] ? -1 : 1);
+    });
+    corpo.textContent = "";
+    linhas.forEach(function (l) {
+      var tr = el("tr"), td = el("td");
+      td.appendChild(el("span", "mono", l.o[0])); td.appendChild(document.createTextNode(" "));
+      td.appendChild(el("span", "mutd", l.o[1])); tr.appendChild(td);
+      [l.a.rl, l.a.lb, l.a.despesa, l.a.rp].forEach(function (x, j) {
+        var c = el("td", "numc"), s = el(j === 3 ? "b" : "span", x < -0.005 ? "crit" : (Math.abs(x) < 0.005 ? "dreZero" : ""), moeda(x));
+        c.appendChild(s); tr.appendChild(c);
+      });
+      corpo.appendChild(tr);
+    });
+    if (!linhas.length) {
+      var tr = el("tr"), td = el("td", "mutd", "nenhuma linha com os filtros marcados");
+      td.colSpan = 5; tr.appendChild(td); corpo.appendChild(tr);
+    }
+  }
+
+  var ultimo = null;
+  function atualizar() {
+    var r = somar(); ultimo = r;
+    var est = {co: estado("co"), cc: estado("cc")};
+    var f = !est.co.tudo || !est.cc.tudo;
+    document.querySelectorAll("[data-x]").forEach(function (e) {
+      var x = r.v[e.dataset.x];
+      if (e.dataset.t === "pct") { e.textContent = pct(x); return; }
+      x = x || 0;
+      e.textContent = moeda(x);
+      e.classList.toggle("crit", x < -0.005);
+      e.classList.toggle("dreZero", Math.abs(x) < 0.005);
+    });
+    document.querySelectorAll("details[data-no]").forEach(function (d) {
+      d.hidden = f && Math.abs(r.v[d.dataset.no] || 0) < 0.005;
+    });
+    tabela("resCo", r.por.co, D.co);
+    tabela("resCc", r.por.cc, D.cc);
+    ["co", "cc"].forEach(function (dim) {
+      var e = est[dim];
+      document.querySelector('[data-conta="' + dim + '"]').textContent =
+        e.tudo ? "todas" : e.marcadas.length + " de " + e.vis.size;
+      document.querySelector('details[data-dim="' + dim + '"]').classList.toggle("dreDimOn", !e.tudo);
+      listar(dim, e.vis);
+    });
+    document.getElementById("chaveRateios").classList.toggle("dreDimOn", !rateios);
+    document.querySelectorAll("[data-rat]").forEach(function (x) { x.hidden = (x.dataset.rat === "com") !== rateios; });
+    var res = document.getElementById("filResumo");
+    if (!f) {
+      res.textContent = rateios ? "DRE completa: todas as compras ordem e todos os centros de custo."
+        : "Todas as compras ordem e todos os centros de custo, sem os rateios.";
+    } else {
+      res.textContent = "";
+      res.appendChild(document.createTextNode("Filtrando: "));
+      res.appendChild(el("b", null, rotuloSel("co", est.co)));
+      res.appendChild(document.createTextNode(" × "));
+      res.appendChild(el("b", null, rotuloSel("cc", est.cc)));
+      res.appendChild(document.createTextNode((rateios ? "" : ", sem os rateios")
+        + ". Os números da página são só da seleção."));
+    }
+    // conta aberta redesenha agora; a fechada perde o desenho e refaz ao abrir, já com o filtro novo
+    document.querySelectorAll("details.dreN4").forEach(function (d) {
+      if (d.open) desenhar(d, true); else delete d.querySelector("[data-docs]").dataset.feito;
+    });
+  }
+  function rotuloSel(dim, e) {
+    var n = e.marcadas.length, nome = dim === "co" ? "compras ordem" : "centros de custo";
+    if (e.tudo) return dim === "co" ? "todas as compras ordem" : "todos os centros de custo";
+    if (n === 0) return dim === "co" ? "nenhuma compra ordem" : "nenhum centro de custo";
+    if (n <= 4) return e.marcadas.map(function (i) { return D[dim][i][0]; }).join(", ");
+    return n + " de " + e.vis.size + " " + nome;
+  }
+
+  // a busca digitada na lista: o rótulo entra se contém o texto
+  function naBusca(dim, rotulo) {
+    var q = document.querySelector('[data-busca="' + dim + '"]').value.trim().toLowerCase();
+    return q === "" || rotulo.dataset.texto.indexOf(q) >= 0;
+  }
+  function rotulos(dim) { return document.querySelectorAll('[data-lista="' + dim + '"] label'); }
+  function listar(dim, vis) {
+    rotulos(dim).forEach(function (l) {
+      l.hidden = !vis.has(+l.querySelector("input").dataset.i) || !naBusca(dim, l);
+    });
+    var n = TEM[dim].size - vis.size, nota = document.querySelector('[data-nota="' + dim + '"]');
+    nota.hidden = n <= 0;
+    nota.textContent = n + (n === 1 ? " opção escondida" : " opções escondidas") + ": sem valor com os outros filtros.";
+  }
+
+  function desenhar(det, refazer) {
+    var caixa = det.querySelector("[data-docs]"), k = +det.dataset.k;
+    if (caixa.dataset.feito && !refazer) return;
+    caixa.dataset.feito = "1"; caixa.textContent = "";
+    var meta = D.contas[k];
+    if (meta[3] === "receita_bonificacao" && meta[4]) {
+      var r = ultimo || somar(), valor = r.v["k" + k] || 0;
+      caixa.textContent = r.baseBon > 0.005
+        ? "Estimada: " + pct(valor / r.baseBon * 100) + " sobre a base de " + moeda(r.baseBon)
+          + " (receita das classes de bonificação). Não tem documento."
+        : "Estimada sobre a receita das classes de bonificação; sem base na seleção.";
+      return;
+    }
+    var lista = (docsPorConta.get(k) || []).map(function (i) { return D.doc[i]; })
+      .filter(function (d) { return visivel(d[1], d[2]); });
+    var soma = lista.reduce(function (a, d) { return a + d[3]; }, 0);
+    // o tipo de rateio lista as linhas digitadas no SAP, não documentos
+    var ehRateio = meta[3] === "rateio";
+    caixa.appendChild(el("div", "dreDocsTopo", lista.length + (ehRateio ? " linha" : " documento") + (lista.length === 1 ? "" : "s")
+      + " · soma " + moeda(soma) + (meta[3] === "cmv" ? " · base é a receita das linhas da nota com margem" : "")));
+    var mostrados = 0;
+    function mais() {
+      var ate = Math.min(lista.length, mostrados + POR_VEZ);
+      for (; mostrados < ate; mostrados++) {
+        var d = lista[mostrados], linha = el("div", "dreDoc");
+        linha.appendChild(el("span", "dt", d[5]));
+        linha.appendChild(el("span", null, d[4]));
+        linha.appendChild(el("span", "cc", D.co[d[1]][0] + " · " + D.cc[d[2]][0]));
+        linha.appendChild(el("span", "vl" + (d[3] < -0.005 ? " crit" : ""), moeda(d[3])));
+        var nota = d[6] || (meta[3] === "cmv" && d[7] ? "base " + moeda(d[7]) : "");
+        if (nota) linha.appendChild(el("span", "nt", nota));
+        caixa.insertBefore(linha, botao);
+      }
+      botao.hidden = mostrados >= lista.length;
+      botao.textContent = "mostrar mais " + Math.min(POR_VEZ, lista.length - mostrados)
+        + " (faltam " + (lista.length - mostrados) + ")";
+    }
+    var botao = el("button", "dreMais"); botao.type = "button";
+    botao.addEventListener("click", mais);
+    caixa.appendChild(botao);
+    if (!lista.length) {
+      caixa.appendChild(el("div", "mutd", ehRateio ? "Nenhuma linha com os filtros marcados."
+                                                   : "Nenhum documento com os filtros marcados."));
+    }
+    mais();
+  }
+
+  document.querySelectorAll("details.dreN4").forEach(function (d) {
+    d.addEventListener("toggle", function () { if (d.open) desenhar(d, false); });
+  });
+  document.querySelectorAll("[data-lista]").forEach(function (box) {
+    var dim = box.dataset.lista;
+    box.addEventListener("change", function (e) {
+      var i = +e.target.dataset.i;
+      if (e.target.checked) sel[dim].add(i); else sel[dim].delete(i);
+      atualizar();
+    });
+  });
+  document.querySelectorAll("[data-busca]").forEach(function (inp) {
+    inp.addEventListener("input", function () { listar(inp.dataset.busca, opcoesVisiveis(inp.dataset.busca)); });
+  });
+  document.querySelector("[data-rateios]").addEventListener("change", function (e) {
+    rateios = e.target.checked;
+    atualizar();
+  });
+  // "marcar todas" e "desmarcar todas" seguem a busca e valem também para a opção escondida
+  // pelo outro filtro: senão ela voltaria marcada depois de "desmarcar todas"
+  function marcar(dim, valor) {
+    rotulos(dim).forEach(function (l) {
+      if (!naBusca(dim, l)) return;
+      var cb = l.querySelector("input"), i = +cb.dataset.i;
+      cb.checked = valor;
+      if (valor) sel[dim].add(i); else sel[dim].delete(i);
+    });
+    atualizar();
+  }
+  document.querySelectorAll("[data-todas]").forEach(function (b) { b.addEventListener("click", function () { marcar(b.dataset.todas, true); }); });
+  document.querySelectorAll("[data-nenhuma]").forEach(function (b) { b.addEventListener("click", function () { marcar(b.dataset.nenhuma, false); }); });
+  document.querySelector("[data-limpar]").addEventListener("click", function () {
+    document.querySelectorAll("[data-busca]").forEach(function (inp) { inp.value = ""; });
+    rateios = document.querySelector("[data-rateios]").checked = true;
+    marcar("co", true); marcar("cc", true);
+  });
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll("details.dreDim[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+  });
+  // a página abre com a DRE inteira já desenhada; falta só tirar das listas a opção sem valor no mês
+  ["co", "cc"].forEach(function (dim) { listar(dim, opcoesVisiveis(dim)); });
+  window.__dre = {D: D, sel: sel, somar: somar, atualizar: atualizar};
+})();
+</script>
+</body>
+</html>

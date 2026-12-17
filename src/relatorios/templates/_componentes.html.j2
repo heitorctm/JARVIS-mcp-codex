@@ -1,0 +1,31 @@
+{# Componentes compartilhados dos relatorios: tile de KPI, chip de atraso e
+   strip de aging. Visual definido em _estilos.css. #}
+
+{% macro tile(rotulo, valor, classe="", sufixo="") %}
+<div class="tile">
+  <small>{{ rotulo }}</small>
+  <b{% if classe %} class="{{ classe }}"{% endif %}>{{ valor }}</b>
+  {% if sufixo %}<span class="sub">{{ sufixo }}</span>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro chip_atraso(dias, cor) %}
+<span class="chip" style="--c:{{ cor }}">{{ dias }}d atraso</span>
+{% endmacro %}
+
+{% macro strip_aging(fatias) %}
+{% if fatias %}
+<div class="strip">
+  {% for f in fatias %}
+  <i style="width:{{ f.pct }}%;background:{{ f.cor }}"
+     title="{{ f.faixa }}: {{ f.valor|moeda }} ({{ f.qtd }} parc.)"></i>
+  {% endfor %}
+</div>
+<div class="agTags">
+  {% for f in fatias %}
+  <span class="agTag"><i style="background:{{ f.cor }}"></i>{{ f.faixa }}
+    <b>{{ f.valor|moeda }}</b> <span class="bx">{{ f.qtd }} parc.</span></span>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}

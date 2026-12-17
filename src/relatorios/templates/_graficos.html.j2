@@ -1,0 +1,37 @@
+{# Macros de desenho SVG — consomem a GEOMETRIA pura de graficos.py.
+   Ordem de desenho fixa: grades/eixos -> retangulos -> caminhos -> pontos -> textos.
+   Nenhum calculo aqui: so posicionar o que a geometria mandou. #}
+
+{% macro desenhar(g) %}
+{% if g %}
+<svg viewBox="0 0 {{ g.largura }} {{ g.altura }}" role="img"
+     {% if not g.rolagem %}style="width:100%;max-width:{{ g.largura }}px;height:auto"{% endif %}>
+  {% for l in g.grades %}
+  <line x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}" class="{{ l.classe }}"/>
+  {% endfor %}
+  {% for r in g.retangulos %}
+  <rect x="{{ r.x }}" y="{{ r.y }}" width="{{ r.w }}" height="{{ r.h }}" rx="3"
+        style="fill:{{ r.cor }}"{% if r.borda %} stroke="var(--card)" stroke-width="2"{% endif %}
+        class="mark"><title>{{ r.tooltip }}</title></rect>
+  {% endfor %}
+  {% for c in g.caminhos %}
+  <path d="{{ c.d }}" style="stroke:{{ c.cor }}" class="linha"/>
+  {% endfor %}
+  {% for p in g.pontos %}
+  <circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="5.5" class="ponto" style="fill:{{ p.cor }}">
+    <title>{{ p.tooltip }}</title></circle>
+  {% endfor %}
+  {% for t in g.textos %}
+  <text x="{{ t.x }}" y="{{ t.y }}" class="{{ t.classe }}" text-anchor="{{ t.anchor }}">{{ t.texto }}</text>
+  {% endfor %}
+</svg>
+{% endif %}
+{% endmacro %}
+
+{% macro legenda(itens) %}
+<div class="legenda">
+  {% for nome, cor in itens %}
+  <span class="lg"><i style="background:{{ cor }}"></i>{{ nome }}</span>
+  {% endfor %}
+</div>
+{% endmacro %}

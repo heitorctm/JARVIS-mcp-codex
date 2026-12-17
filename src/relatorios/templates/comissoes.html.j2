@@ -1,0 +1,410 @@
+{#-
+Relatorio de COMISSOES por vendedor (1 ARQUIVO POR CHAMADA — capa + secao
+colapsavel por vendedor + NFs colapsaveis; decisao de 29/07/2026).
+Contexto: relatorios/comissoes/dados.py::montar_contexto().
+Secoes: capa (2+ vendedores) · comissao por vendedor (nota a nota, linha a
+linha, com eventos negativos e clawback auditado) · anexo de taxas · metodologia.
+Regime de CAIXA por EVENTOS DATADOS (fato_comissoes v2): a competencia corta
+por data_evento, nunca pela data da NF; abatimentos entram como eventos
+negativos datados — o valor de cada evento nunca muda depois de datado (as marcas
+herdadas da NF, como o intercompany, seguem o cadastro de hoje).
+Intercompany FICA FORA (06/10/2026): dados.py filtra eh_intercompany = 'nao' em toda
+consulta; o template NAO tem tile/chip/linha de intercompany (decisao de nao medir o
+excluido) — so a frase fixa do estado vazio e o item da metodologia.
+-#}
+{% from "_graficos.html.j2" import desenhar %}
+{% from "_componentes.html.j2" import tile %}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comissões {{ competencia.rotulo }} — {{ escopo.descricao|title }} · Fast</title>
+<style>
+{% include "_estilos.css" %}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">Fast Sistemas Construtivos · Vendas · Comissões</div>
+  <h1>Comissões {{ competencia.rotulo }} — {{ escopo.descricao|title }}</h1>
+  <p class="meta">Competência <b>{{ competencia.mes }}</b>
+  (eventos de {{ competencia.ini|data_br }} a {{ competencia.posicao_ate|data_br }}
+  {%- if competencia.corrente %} — <b>mês em andamento</b>{% endif %})
+  · regime de caixa por eventos datados · fonte <span class="mono">mart_vendas.fato_comissoes</span> (SAP_MIRROR)
+  {%- if escopo.loja %} · loja <span class="mono">{{ escopo.loja.codigo_loja }}</span> {{ escopo.loja.nome_loja }}{% endif %}
+  · {{ escopo.qtd_vendedores }} vendedor(es)</p>
+</header>
+
+{# ==================================================== CAPA (2+ vendedores) #}
+{% if capa %}
+<div class="tiles">
+  {{ tile("comissão do escopo", capa.kpis.comissao_liquida|moeda, "crit" if capa.kpis.comissao_liquida < 0 else "") }}
+  {{ tile("créditos (+)", capa.kpis.comissao_positiva|moeda, "neg") }}
+  {{ tile("abatimentos (−)", capa.kpis.abatimentos|moeda, "crit" if capa.kpis.abatimentos > 0.005 else "",
+          "cancelamentos, estornos e clawbacks" if capa.kpis.abatimentos > 0.005 else "nenhum abatimento") }}
+  {{ tile("base comissionada líquida", capa.kpis.base_liquida|moeda) }}
+  {{ tile("base com taxa ZERO", capa.kpis.base_taxa_zero|moeda,
+          "crit" if capa.kpis.base_taxa_zero > 0.005 else "",
+          "canal indefinido / classe sem taxa" if capa.kpis.base_taxa_zero > 0.005 else "cobertura completa") }}
+</div>
+
+<h2>1 · Resumo do escopo</h2>
+<div class="cliente">
+  <h4 style="margin-top:0">Ranking de comissão <span class="mutd">({{ capa.kpis.qtd_vendedores }} vendedores ·
+  {{ capa.kpis.qtd_nfs|num }} NFs)</span></h4>
+  {% if capa.grafico %}
+  <div class="chartwrap">{{ desenhar(capa.grafico) }}</div>
+  {% endif %}
+  <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+  <th>#</th><th>Vendedor</th><th>Loja</th><th class="numc">NFs</th><th class="numc">Eventos</th>
+  <th class="numc">Base líquida</th><th class="numc">Abatimentos</th>
+  <th class="numc">Comissão</th><th class="numc">Taxa efetiva</th><th class="numc">Base taxa 0</th>
+  </tr></thead><tbody>
+  {% for l in capa.ranking %}
+  <tr>
+    <td class="mono">{{ loop.index }}</td>
+    <td><a href="#v{{ l.codigo }}">{{ l.nome|title }}</a> <span class="bx mono">{{ l.codigo }}</span></td>
+    <td>{{ l.loja }}</td>
+    <td class="numc">{{ l.qtd_nfs|num }}</td><td class="numc">{{ l.qtd_eventos|num }}</td>
+    <td class="numc{% if l.base_liquida < 0 %} crit{% endif %}">{{ l.base_liquida|moeda(false) }}</td>
+    <td class="numc{% if l.abatimentos > 0.005 %} crit{% endif %}">{{ l.abatimentos|moeda(false) }}</td>
+    <td class="numc{% if l.comissao_liquida < 0 %} crit{% endif %}"><b>{{ l.comissao_liquida|moeda(false) }}</b></td>
+    <td class="numc">{{ l.taxa_efetiva_pct|pct(2) if l.taxa_efetiva_pct is not none else "—" }}</td>
+    <td class="numc{% if l.base_taxa_zero > 0.005 %} crit{% endif %}">{{ l.base_taxa_zero|moeda(false) }}</td>
+  </tr>
+  {% endfor %}
+  <tr class="tr-total"><td></td><td>total</td><td>—</td>
+    <td class="numc">{{ capa.kpis.qtd_nfs|num }}</td><td class="numc"></td>
+    <td class="numc{% if capa.kpis.base_liquida < 0 %} crit{% endif %}">{{ capa.kpis.base_liquida|moeda(false) }}</td>
+    <td class="numc{% if capa.kpis.abatimentos > 0.005 %} crit{% endif %}">{{ capa.kpis.abatimentos|moeda(false) }}</td>
+    <td class="numc{% if capa.kpis.comissao_liquida < 0 %} crit{% endif %}">{{ capa.kpis.comissao_liquida|moeda(false) }}</td>
+    <td class="numc"></td><td class="numc">{{ capa.kpis.base_taxa_zero|moeda(false) }}</td></tr>
+  </tbody></table></div>
+  <p class="nfMeta" style="margin-top:8px">Clique no nome para ir à seção do vendedor
+  (a seção abre com um clique no cabeçalho). Taxa efetiva = comissão ÷ base líquida.
+  Loja com "+N" = vendedor com eventos em outras lojas no mês (os valores cobrem o mês
+  INTEIRO dele). Para imprimir/salvar PDF, abra antes as seções desejadas — conteúdo
+  colapsado não sai na impressão.</p>
+</div>
+{% endif %}
+
+{# ==================================================== POR VENDEDOR #}
+<h2>{% if capa %}2 · {% endif %}Comissão por vendedor
+<span class="mutd">(nota a nota, linha a linha)</span></h2>
+
+{% for v in vendedores %}
+{% if v.falha %}
+<div class="cliente">
+  <p class="meta" style="margin:0"><b class="crit">Falha ao montar a seção do vendedor
+  {{ (v.falha.nome or "?")|title }} ({{ v.falha.codigo }})</b> — {{ v.falha.erro }}.
+  As demais seções deste relatório não foram afetadas.</p>
+</div>
+{% else %}
+<details class="vend" id="v{{ v.vendedor.codigo }}"{% if not escopo.multi %} open{% endif %}>
+<summary>
+  <span class="vendNome">{{ v.vendedor.nome|title }}</span>
+  <span class="vendMeta"><span class="mono">{{ v.vendedor.codigo }}</span>
+    {%- if v.vendedor.lojas %} · {{ v.vendedor.lojas[0].nome }}{% endif %}
+    · {{ v.kpis.qtd_nfs|num }} NF(s) · {{ v.kpis.qtd_eventos|num }} evento(s)</span>
+  {% if v.flags.tem_taxa_zero %}<span class="chip chip-bad">taxa 0</span>{% endif %}
+  <span class="vendTotal{% if v.kpis.comissao_liquida < 0 %} crit{% endif %}">{{ v.kpis.comissao_liquida|moeda }}</span>
+</summary>
+<div class="vendBody">
+  <p class="meta">{{ v.vendedor.nome_completo_sap or v.vendedor.nome }} ·
+  {{ v.kpis.qtd_clientes|num }} cliente(s)
+  {%- if v.vendedor.lojas|length > 1 %} · lojas:
+    {% for lj in v.vendedor.lojas %}{{ lj.nome }} ({{ lj.qtd_nfs }} NF){% if not loop.last %}, {% endif %}{% endfor %}
+  {%- endif %}</p>
+
+  <div class="tiles">
+    {{ tile("comissão da competência", v.kpis.comissao_liquida|moeda,
+            "crit" if v.kpis.comissao_liquida < 0 else "") }}
+    {{ tile("créditos (+)", v.kpis.comissao_positiva|moeda, "neg") }}
+    {{ tile("abatimentos (−)", v.kpis.abatimentos|moeda,
+            "crit" if v.flags.tem_negativos else "",
+            "cancelamentos, estornos e clawbacks" if v.flags.tem_negativos else "nenhum abatimento") }}
+    {{ tile("base comissionada líquida", v.kpis.base_liquida|moeda, "",
+            ("taxa efetiva " ~ v.kpis.taxa_efetiva_pct|pct(2)) if v.kpis.taxa_efetiva_pct is not none else "") }}
+    {{ tile("base com taxa ZERO", v.kpis.base_taxa_zero|moeda,
+            "crit" if v.flags.tem_taxa_zero else "",
+            (v.kpis.linhas_canal_indefinido|num ~ " linha(s) canal indefinido · " ~
+             v.kpis.linhas_sem_taxa|num ~ " sem taxa") if v.flags.tem_taxa_zero else "cobertura completa") }}
+  </div>
+
+  {% if not v.flags.tem_eventos %}
+  <div class="cliente"><p class="meta" style="margin:0"><b>Sem eventos de comissão na
+  competência.</b> Nenhum recebimento, aplicação ou abatimento datado em
+  {{ competencia.mes }} para este vendedor — a comissão do regime nasce do CAIXA
+  (baixa da NF), não da emissão. Vendas a empresas do grupo (intercompany) não
+  comissionam e ficam fora deste relatório — se o vendedor só vendeu para elas no
+  mês, é por isso.</p></div>
+  {% else %}
+
+  <div class="cliente">
+      <h4 style="margin-top:0">Composição por tipo de evento</h4>
+      <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+      <th>Evento</th><th class="numc">Qtde</th><th class="numc">Valor dos eventos</th>
+      <th class="numc">Base</th><th class="numc">Comissão</th>
+      </tr></thead><tbody>
+      {% for t in v.por_tipo %}
+      <tr><td><span class="dot" style="--c:{{ 'var(--ok)' if t.positivo else 'var(--crit)' }}"></span>{{ t.rotulo }}</td>
+        <td class="numc">{{ t.qtd_eventos|num }}</td>
+        <td class="numc{% if t.valor_eventos < 0 %} crit{% endif %}">{{ t.valor_eventos|moeda(false) }}</td>
+        <td class="numc{% if t.base < 0 %} crit{% endif %}">{{ t.base|moeda(false) }}</td>
+        <td class="numc{% if t.comissao < 0 %} crit{% endif %}"><b>{{ t.comissao|moeda(false) }}</b></td></tr>
+      {% endfor %}
+      <tr class="tr-total"><td>total</td><td class="numc">{{ v.kpis.qtd_eventos|num }}</td>
+        <td class="numc"></td><td class="numc{% if v.kpis.base_liquida < 0 %} crit{% endif %}">{{ v.kpis.base_liquida|moeda(false) }}</td>
+        <td class="numc{% if v.kpis.comissao_liquida < 0 %} crit{% endif %}">{{ v.kpis.comissao_liquida|moeda(false) }}</td></tr>
+      </tbody></table></div>
+      <p class="nfMeta" style="margin-top:8px">"Valor dos eventos" soma cada evento UMA vez
+      (o valor não é por linha). Por construção, Σ base = valor do evento.</p>
+    </div>
+    <div class="cliente">
+      <h4 style="margin-top:0">Composição por classe de item <span class="mutd">(a taxa é por classe × canal)</span></h4>
+      {% if v.graficos.classes %}
+      <div class="chartwrap">{{ desenhar(v.graficos.classes) }}</div>
+      {% endif %}
+      <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+      <th>Classe</th><th>Canal</th><th class="numc">Taxa</th>
+      <th class="numc">Base</th><th class="numc">Comissão</th>
+      </tr></thead><tbody>
+      {% for c in v.por_classe %}
+      <tr{% if c.alerta %} class="linha-destaque"{% endif %}>
+        <td><span class="mono">{{ c.codigo_classe }}</span> {{ c.descricao }}</td>
+        <td>{{ c.kit_carga }}</td>
+        <td class="numc{% if c.alerta %} crit{% endif %}">{{ c.taxa_rotulo }}</td>
+        <td class="numc{% if c.base < 0 %} crit{% endif %}">{{ c.base|moeda(false) }}</td>
+        <td class="numc{% if c.comissao < 0 %} crit{% endif %}"><b>{{ c.comissao|moeda(false) }}</b></td></tr>
+      {% endfor %}
+      </tbody></table></div>
+    </div>
+
+  <details class="bloco"{% if v.kpis.qtd_nfs <= 12 %} open{% endif %}>
+  <summary>
+    <span class="blocoTit">Nota a nota</span>
+    <span class="mutd" style="font-size:12.5px">{{ v.kpis.qtd_nfs|num }} NF(s) · clique numa NF p/ abrir eventos e linhas · ordenado por materialidade</span>
+    <span class="blocoResumo">líquida <b{% if v.kpis.comissao_liquida < 0 %} class="crit"{% endif %}>{{ v.kpis.comissao_liquida|moeda }}</b>{% if v.flags.tem_negativos %} · abatimentos <b class="crit">&minus;{{ v.kpis.abatimentos|moeda }}</b>{% endif %}{% if v.flags.truncado_nfs %} · exibindo {{ v.nfs|length }}/{{ v.qtd_nfs_total }}{% endif %}</span>
+  </summary>
+  <div class="blocoBody">
+  {% if v.flags.truncado_nfs %}
+  <div class="aviso">Detalhe limitado às {{ v.nfs|length }} NFs de maior comissão (em módulo) —
+  o vendedor tem {{ v.qtd_nfs_total }} NFs com evento na competência. Os totais do topo
+  cobrem TODAS as NFs.</div>
+  {% endif %}
+  {% for nf in v.nfs %}
+  <details class="nf">
+  <summary>
+    <span class="nfNum">NF <b>{{ nf.numero_documento }}</b></span>
+    <span class="nfMeta">{{ nf.data_nf|data_curta }} · {{ nf.cliente_nome|title }}
+      <span class="mono">{{ nf.cliente_codigo }}</span> ·
+      {{ nf.qtd_eventos }} evento(s)</span>
+    <span class="chip" style="--c:{{ nf.cor_canal }}">{{ nf.canal }}</span>
+    {% if nf.cancelado_nf and nf.cancelado_nf != "nao" %}<span class="chip chip-bad">{{ nf.cancelado_nf }}</span>{% endif %}
+    {% if nf.tem_clawback %}<span class="chip" style="--c:var(--crit)">devolução</span>{% endif %}
+    {% if nf.tem_negativo and not nf.tem_clawback and nf.abatimentos > 0.005 %}<span class="chip" style="--c:var(--crit)">abatimento &minus;{{ nf.abatimentos|moeda }}</span>{% endif %}
+    {% if nf.tem_taxa_zero %}<span class="chip chip-bad">taxa 0</span>{% endif %}
+    {% if nf.tem_data_futura %}<span class="chip chip-bad">data futura</span>{% endif %}
+    <span class="nfSaldo{% if nf.comissao_liquida < 0 %} crit{% endif %}">{{ nf.comissao_liquida|moeda }}</span>
+  </summary>
+  <div class="nfBody">
+    {% for e in nf.eventos %}
+    <p class="cadeia">
+      <small>{{ e.data_evento|data_br }}</small>
+      <span class="chip" style="--c:{{ 'var(--ok)' if e.positivo else 'var(--crit)' }}">{{ e.rotulo }}</span>
+      {{ e.origem_rotulo }} <b>{{ e.numero_origem }}</b>
+      {%- if e.numero_parcela %} <small>· parcela {{ e.numero_parcela }}</small>{% endif %}
+      <span class="seta">&rarr;</span> valor do evento
+      <b{% if e.valor_evento < 0 %} class="crit"{% endif %}>{{ e.valor_evento|moeda }}</b>
+      <span class="seta">&rarr;</span> comissão
+      <b{% if e.comissao < 0 %} class="crit"{% endif %}>{{ e.comissao|moeda }}</b>
+      {%- if e.eh_data_futura == "sim" %} <span class="chip chip-bad">data futura</span>{% endif %}
+      {%- if e.clawback %}<br>
+      <small>conferência do clawback: devolvido <b>{{ e.clawback.valor_devolvido|moeda }}</b>
+      (NC {{ e.clawback.numero_devolucao }}{% if e.linhas_nc and e.linhas_nc > 1 %},
+      {{ e.linhas_nc }} linhas{% endif %}) × <b>{{ e.clawback.fracao_recebida_pct|pct(2) }}</b>
+      já recebido da NF na data da NC ({{ e.clawback.recebido_ate_data|moeda }} de
+      {{ e.clawback.total_rateavel_nf|moeda }})
+      {%- if e.valor_evento < 0 %} = <b class="crit">abate {{ (e.valor_evento|abs)|moeda }}</b>
+      da base{% else %} = <b>devolve {{ e.valor_evento|moeda }}</b> à base (NC cancelada){% endif %}
+      {%- if e.clawback.eh_baseline_ausente %} · <b>rateado</b> pelas linhas da NF
+      (a NC não aponta a linha de origem){% endif %}.</small>
+      {%- endif %}
+    </p>
+    {% endfor %}
+    {% if nf.nao_comissionaveis %}
+    <p class="cadeia mutd">Também na NF, <b>sem gerar comissão</b> (não é dinheiro):
+    {% for b in nf.nao_comissionaveis -%}
+    {{ b.rotulo }} de {{ b.valor|moeda }} em {{ b.data|data_curta }}
+    <small>(encontro {{ b.numero_origem }})</small>{% if not loop.last %}; {% endif %}
+    {%- endfor %}.</p>
+    {% endif %}
+    <div class="twrap"><table class="nowrap"><thead><tr>
+    <th>Linha</th><th>Item</th><th>Classe</th><th class="numc">Total linha</th>
+    <th class="numc">Fração NF</th><th class="numc">Taxa</th>
+    <th class="numc">Base (Σ eventos)</th><th class="numc">Comissão</th>
+    </tr></thead><tbody>
+    {% for l in nf.linhas %}
+    <tr{% if l.alerta %} class="linha-destaque"{% endif %}>
+      <td class="mono">{{ l.numero_linha }}</td>
+      <td><span class="mono">{{ l.codigo_item }}</span> {{ l.nome_item }}</td>
+      <td><span class="mono">{{ l.codigo_classe }}</span> {{ l.descricao_classe }}</td>
+      <td class="numc">{{ l.total_linha|moeda(false) }}</td>
+      <td class="numc">{{ l.fracao_pct|pct(2) }}</td>
+      <td class="numc{% if l.alerta %} crit{% endif %}">{{ l.taxa_rotulo }}</td>
+      <td class="numc{% if l.base < 0 %} crit{% endif %}">{{ l.base|moeda(false) }}</td>
+      <td class="numc{% if l.comissao < 0 %} crit{% endif %}"><b>{{ l.comissao|moeda(false) }}</b></td></tr>
+    {% endfor %}
+    <tr class="tr-total"><td></td><td>total da NF</td><td></td><td class="numc"></td>
+      <td class="numc"></td><td class="numc"></td>
+      <td class="numc{% if nf.base_liquida < 0 %} crit{% endif %}">{{ nf.base_liquida|moeda(false) }}</td>
+      <td class="numc{% if nf.comissao_liquida < 0 %} crit{% endif %}">{{ nf.comissao_liquida|moeda(false) }}</td></tr>
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">Conta da linha: base = valor do evento ×
+    fração da linha (fração = total da linha ÷ Σ linhas da NF; as frações somam 100%);
+    comissão = base × taxa, arredondada por linha (por isso o total pode diferir da
+    conta direta em centavos). Devolução com linha conhecida entra com valor cheio
+    na linha exata, sem rateio.</p>
+  </div>
+  </details>
+  {% endfor %}
+  </div>
+  </details>
+  {% endif %}
+</div>
+</details>
+{% endif %}
+{% endfor %}
+
+{# ==================================================== RESUMO DO ESCOPO #}
+{% if resumo.tem_dados %}
+<details class="bloco" style="margin-top:40px">
+<summary>
+  <span class="blocoTit">Resumo · comissão por canal e classe</span>
+  <span class="blocoResumo">{% for c in resumo.canais %}{{ c.canal }} <b{% if c.comissao < 0 %} class="crit"{% endif %}>{{ c.comissao|moeda }}</b>{% if not loop.last %} · {% endif %}{% endfor %} · total <b{% if resumo.total_comissao < 0 %} class="crit"{% endif %}>{{ resumo.total_comissao|moeda }}</b></span>
+</summary>
+<div class="blocoBody">
+  <p class="meta">Comissão {% if escopo.multi %}do escopo (todos os vendedores){% else %}da vendedora{% endif %} na competência,
+  em <b>drill-down família → classe → subclasse</b> (clique para abrir). <b>Multiplicador</b> = taxa da classe × canal
+  aplicada; <b>Qtd NFs</b> = NFs distintas que movimentaram a subclasse; <b>base</b> = base comissionável (líquida de estornos/devoluções).</p>
+  {% for fam in resumo.familias %}
+  <details class="drill">
+  <summary>
+    <span class="drillTit">{{ fam.nome }}</span>
+    <span class="drillVal{% if fam.comissao < 0 %} crit{% endif %}">{{ fam.comissao|moeda }}</span>
+  </summary>
+  <div class="drillBody">
+    {% for cls in fam.classes %}
+    <details class="drill drill-2">
+    <summary>
+      <span class="drillTit">{{ cls.nome }}</span>
+      <span class="drillVal{% if cls.comissao < 0 %} crit{% endif %}">{{ cls.comissao|moeda }}</span>
+    </summary>
+    <div class="drillBody">
+      <div class="twrap"><table class="nowrap"><thead><tr>
+      <th>Subclasse</th><th>Canal</th><th class="numc">Multiplicador</th>
+      <th class="numc">Qtd NFs</th><th class="numc">Base</th><th class="numc">Comissão</th>
+      </tr></thead><tbody>
+      {% for l in cls.leafs %}
+      <tr>
+        <td>{{ l.subclasse }}</td>
+        <td><span class="chip" style="--c:{{ l.cor_canal }}">{{ l.canal }}</span></td>
+        <td class="numc">{{ l.multiplicador }}</td>
+        <td class="numc">{{ l.qtd_nfs|num }}</td>
+        <td class="numc{% if l.base < 0 %} crit{% endif %}">{{ l.base|moeda(false) }}</td>
+        <td class="numc{% if l.comissao < 0 %} crit{% endif %}"><b>{{ l.comissao|moeda(false) }}</b></td></tr>
+      {% endfor %}
+      </tbody></table></div>
+    </div>
+    </details>
+    {% endfor %}
+  </div>
+  </details>
+  {% endfor %}
+  <p class="nfMeta" style="margin-top:12px">Total do escopo: base
+  <b>{{ resumo.total_base|moeda(false) }}</b> · comissão
+  <b{% if resumo.total_comissao < 0 %} class="crit"{% endif %}>{{ resumo.total_comissao|moeda(false) }}</b>.</p>
+</div>
+</details>
+{% endif %}
+
+{# ==================================================== ANEXO TAXAS #}
+<details class="bloco">
+<summary>
+  <span class="blocoTit">Anexo · taxas vigentes na competência</span>
+  <span class="blocoResumo">{{ taxas.linhas|length }} classes · vigência {{ taxas.vigencia|data_br }}</span>
+</summary>
+<div class="blocoBody">
+  <p class="meta">Vigência de {{ taxas.vigencia|data_br }} — fonte: planilha
+  <span class="mono">comissao_percentual</span> (SharePoint) via
+  <span class="mono">mart_comum.dim_comissao_taxa</span>. Reajuste é linha NOVA na planilha e vale
+  a partir da vigência — não altera evento já datado. Linhas destacadas = classes com comissão
+  neste relatório.</p>
+  <div class="twrap"><table><thead><tr>
+  <th>Código</th><th>Classe</th><th>Descrição</th>
+  <th class="numc">Varejo</th><th class="numc">Atacado</th>
+  </tr></thead><tbody>
+  {% for t in taxas.linhas %}
+  <tr{% if t.codigo_classe in taxas.classes_usadas %} class="linha-destaque"{% endif %}>
+    <td class="mono">{{ t.codigo_classe }}</td><td class="mono">{{ t.classe }}</td>
+    <td>{{ t.descricao }}</td>
+    <td class="numc">{{ t.comissao_varejo|pct(2) }}</td>
+    <td class="numc">{{ t.comissao_atacado|pct(2) }}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+</div>
+</details>
+
+{# ==================================================== APENDICE #}
+<h2>Apêndice · metodologia</h2>
+<div class="cliente">
+  <ul class="notas" style="margin:0">
+  <li><b>Fontes:</b> <span class="mono">mart_vendas.fato_comissoes</span> (v2 — grão evento ×
+  linha da NF; regime de caixa por eventos datados, DW atualizado de hora em hora),
+  <span class="mono">mart_vendas.wide_comissao_clawback</span> (auditoria congelada do
+  clawback), <span class="mono">mart_comum.dim_comissao_taxa</span> (taxas por classe ×
+  vigência) e <span class="mono">mart_financeiro.fato_baixas_contas_a_receber</span>
+  (baixas sem dinheiro, exibidas como "não comissiona").</li>
+  <li><b>Eventos:</b> positivos = recebimento em dinheiro, aplicação de pagamento em conta,
+  aplicação de adiantamento e reversão de clawback; negativos = cancelamento de recebimento,
+  estorno de aplicação e clawback de devolução — cada um datado na SUA data (recibo,
+  encontro, cancelamento ou NC). NF cancelada não é filtrada: o desfazimento entra como
+  evento negativo, e o líquido da NF zera sozinho.</li>
+  <li><b>Conta da linha:</b> base = valor do evento × fração da linha
+  (total da linha ÷ Σ linhas da NF — nunca o DocTotal); comissão = base × taxa da classe
+  vigente NA DATA DO EVENTO (canal varejo/atacado escolhe a coluna). Canal indefinido ou
+  classe sem taxa vigente ⇒ taxa 0, sempre sinalizado — nunca em silêncio.</li>
+  <li><b>O que NÃO entra por construção:</b> espelho-sistema do caixa (somar dobraria),
+  par NF × estorno, encontro só-NC (NC aplicada não é dinheiro) e reconciliações manuais
+  de outra natureza. Baixas por NC/acerto aparecem no dossiê da NF como "sem gerar
+  comissão", para conferência.</li>
+  <li><b>Intercompany fica de fora:</b> venda a empresa do próprio grupo não é venda e não
+  comissiona — mesma regra do faturamento: NF de cliente do grupo 111 fica fora, exceto a
+  emitida pela filial 9, e a NF com <span class="mono">documento_aparecer_bi</span> = 'sim'
+  (override do SAP) volta ao cálculo. O relatório não lista nem soma o que foi excluído. A
+  marca (<span class="mono">eh_intercompany</span> na fato) usa o grupo ATUAL do parceiro:
+  reclassificar um parceiro no SAP muda, no ciclo seguinte do DW, a comissão de meses já
+  apurados.</li>
+  <li><b>Escopo por loja seleciona o TIME:</b> a loja escolhe quais vendedores entram, mas a
+  seção de cada um cobre o mês INTEIRO dele — incluindo NFs de outras lojas (comissão é do
+  vendedor, não da loja; as lojas dele aparecem no cabeçalho da seção).</li>
+  <li><b>Limites do relatório:</b> detalhe até {{ limites.nfs_detalhe|num }} NFs por vendedor
+  (ordenado por materialidade; os totais cobrem tudo); eventos sem vendedor na NF (SlpCode −1)
+  ficam fora das seções. Percentuais do anexo em pontos percentuais, como na planilha.
+  No clawback, cada linha da NC conta como 1 evento (o dossiê agrupa a NC visualmente e
+  indica o nº de linhas).</li>
+  </ul>
+</div>
+
+<footer>
+Relatório gerado em {{ gerado_em }} pelo JARVIS (tool relatorio_comissoes) · competência
+{{ competencia.mes }} · DW Fast (SAP_MIRROR, somente leitura) · documento interno; contém
+dados pessoais de vendedores e clientes (LGPD) — não redistribuir fora de vendas/financeiro.
+</footer>
+
+</div>
+</body>
+</html>

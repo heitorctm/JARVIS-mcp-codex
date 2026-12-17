@@ -1,0 +1,6 @@
+[mcp_servers.jarvis_fast]
+command = 'C:\fast\repos_exemplos\JARVIS-mcp-codex\.venv\Scripts\python.exe'
+args = ["-X", "utf8", "src/server.py"]
+cwd = 'C:\fast\repos_exemplos\JARVIS-mcp-codex'
+startup_timeout_sec = 45
+tool_timeout_sec = 360

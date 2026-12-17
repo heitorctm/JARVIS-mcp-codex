@@ -1,0 +1,601 @@
+{#-
+Relatorio de DESPESAS por loja (1 ARQUIVO POR CHAMADA — capa + secao colapsavel
+por loja + documentos colapsaveis; molde do relatorio de comissoes).
+Contexto: relatorios/despesas/dados.py::montar_contexto().
+Secoes: capa (2+ lojas) · despesas por loja (KPIs vs media movel 3M, evolucao
+mensal, composicao por categoria/conta/fornecedor, centro de custo em rampa,
+PREVISTO x REALIZADO do mes do relatorio, detalhe nota a nota) · metodologia.
+O previsto e do PROPRIO mes pedido (media movel dos 3 fechados anteriores) e so
+existe no modo mes — em intervalo a secao inteira some (periodo.tem_previsto).
+Escopo: SO despesa com documento fiscal (braco 'nota' da wide_despesas) — o
+braco 'sem_nota' (juros/tarifas/razao) nao tem loja e fica fora, dito na capa.
+-#}
+{% from "_graficos.html.j2" import desenhar, legenda %}
+{% from "_componentes.html.j2" import tile %}
+{% macro delta_txt(d) %}{% if d is not none %}{{ '%+.1f'|format(d)|replace('.', ',') }}%{% else %}—{% endif %}{% endmacro %}
+{% macro delta_classe(d) %}{% if d is not none and d > 10 %}crit{% elif d is not none and d < -10 %}neg{% endif %}{% endmacro %}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Despesas {{ periodo.rotulo }} — {{ escopo.descricao|title }} · Fast</title>
+<style>
+{% include "_estilos.css" %}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">Fast Sistemas Construtivos · Financeiro · Despesas por loja</div>
+  <h1>Despesas {{ periodo.rotulo }} — {{ escopo.descricao|title }}</h1>
+  <p class="meta">Período de <b>{{ periodo.ini|data_br }}</b> a <b>{{ periodo.posicao_ate|data_br }}</b>
+  {%- if periodo.corrente %} — <b>em andamento</b> (dado até D-1){% endif %}
+  · despesa <b>com documento fiscal</b> (NF de compra/serviço; devolução abate)
+  · fonte <span class="mono">mart_financeiro.wide_despesas</span> (SAP_MIRROR)
+  · {{ escopo.qtd_lojas }} loja(s)</p>
+</header>
+
+{% if fora_escopo and (fora_escopo.nota_sem_loja > 0.005 or fora_escopo.sem_nota > 0.005) %}
+<div class="aviso">O que <b>não</b> aparece em nenhum relatório de loja neste período:
+{% if fora_escopo.nota_sem_loja > 0.005 %}<b>{{ fora_escopo.nota_sem_loja|moeda }}</b> de despesa
+com nota <b>sem loja atribuída</b> na NF ({{ fora_escopo.qtd_nota_sem_loja|num }} linha(s) com
+U_Loja vazio){% if fora_escopo.sem_nota > 0.005 %} e {% endif %}{% endif %}
+{%- if fora_escopo.sem_nota > 0.005 %}<b>{{ fora_escopo.sem_nota|moeda }}</b> de despesa
+<b>sem nota</b> (juros, tarifas e lançamentos manuais do razão — despesa da empresa, não de
+loja){% endif %}. Detalhe na metodologia, ao fim.</div>
+{% endif %}
+
+{# ==================================================== CAPA (2+ lojas) #}
+{% if capa %}
+<div class="tiles">
+  {{ tile("realizado do escopo", capa.kpis.total|moeda,
+          "", capa.kpis.qtd_documentos|num ~ " documento(s)") }}
+  {{ tile(("previsto para " ~ periodo.rotulo_alvo) if periodo.tem_previsto else "média 3M do escopo",
+          capa.kpis.media_3m|moeda,
+          "", "média mensal de " ~ periodo.base_yms|map("mes_br")|join(" + ")) }}
+  {{ tile("lojas no escopo", capa.kpis.qtd_lojas|num) }}
+</div>
+
+<h2>1 · Resumo do escopo</h2>
+<div class="cliente">
+  <h4 style="margin-top:0">Ranking de despesa <span class="mutd">({{ capa.kpis.qtd_lojas }} lojas)</span></h4>
+  {% if capa.grafico %}
+  <div class="chartwrap">{{ desenhar(capa.grafico) }}</div>
+  {% endif %}
+  <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+  <th>#</th><th>Loja</th><th class="numc">Docs</th>
+  <th class="numc">{% if periodo.tem_previsto %}Realizado{% else %}Despesa{% endif %}</th>
+  <th class="numc">{% if periodo.tem_previsto %}Previsto{% else %}Média 3M{% endif %}</th>
+  <th class="numc">{% if periodo.corrente %}Projeção vs previsto{% elif periodo.tem_previsto %}Δ vs previsto{% else %}Δ vs média{% endif %}</th>
+  <th>Maior categoria</th>
+  </tr></thead><tbody>
+  {% for l in capa.ranking %}
+  <tr>
+    <td class="mono">{{ loop.index }}</td>
+    <td><a href="#l{{ l.codigo }}">{{ l.nome|title }}</a> <span class="bx mono">{{ l.codigo }}</span></td>
+    <td class="numc">{{ l.qtd_documentos|num }}</td>
+    <td class="numc"><b>{{ l.total|moeda(false) }}</b></td>
+    <td class="numc">{{ l.media_3m|moeda(false) }}</td>
+    <td class="numc {{ delta_classe(l.delta_pct) }}">{{ delta_txt(l.delta_pct) }}</td>
+    <td>{{ l.maior_categoria }}</td>
+  </tr>
+  {% endfor %}
+  <tr class="tr-total"><td></td><td>total</td>
+    <td class="numc">{{ capa.kpis.qtd_documentos|num }}</td>
+    <td class="numc">{{ capa.kpis.total|moeda(false) }}</td>
+    <td class="numc">{{ capa.kpis.media_3m|moeda(false) }}</td>
+    <td class="numc"></td><td></td></tr>
+  </tbody></table></div>
+  <p class="nfMeta" style="margin-top:8px">Clique no nome para ir à seção da loja
+  (a seção abre com um clique no cabeçalho).
+  {% if periodo.tem_previsto %}Previsto{% else %}Média 3M{% endif %} = média mensal
+  dos 3 meses fechados anteriores ao período ({{ periodo.base_yms|map("mes_br")|join(" + ") }}).
+  {% if periodo.corrente %}O realizado é parcial (mês em andamento até
+  {{ periodo.posicao_ate|data_br }}); a comparação usa a projeção de fechamento.{% endif %}
+  Para imprimir/salvar PDF, abra antes as seções desejadas — conteúdo colapsado
+  não sai na impressão.</p>
+</div>
+{% endif %}
+
+{# ==================================================== POR LOJA #}
+<h2>{% if capa %}2 · {% endif %}Despesas por loja
+<span class="mutd">(nota a nota)</span></h2>
+
+{% for l in lojas %}
+{% if l.falha %}
+<div class="cliente">
+  <p class="meta" style="margin:0"><b class="crit">Falha ao montar a seção da loja
+  {{ (l.falha.nome or "?")|title }} ({{ l.falha.codigo }})</b> — {{ l.falha.erro }}.
+  As demais seções deste relatório não foram afetadas.</p>
+</div>
+{% else %}
+<details class="vend" id="l{{ l.loja.codigo }}"{% if not escopo.multi %} open{% endif %}>
+<summary>
+  <span class="vendNome">{{ l.loja.nome|title }}</span>
+  <span class="vendMeta"><span class="mono">{{ l.loja.codigo }}</span>
+    · {{ l.kpis.qtd_documentos|num }} documento(s) · {{ l.kpis.qtd_fornecedores|num }} fornecedor(es)</span>
+  {% if l.kpis.delta_pct is not none and l.kpis.delta_pct > 10 %}<span class="chip chip-bad">{{ delta_txt(l.kpis.delta_pct) }} vs {% if periodo.tem_previsto %}previsto{% else %}média{% endif %}</span>{% endif %}
+  {% if l.kpis.delta_pct is not none and l.kpis.delta_pct < -10 %}<span class="chip chip-ok">{{ delta_txt(l.kpis.delta_pct) }} vs {% if periodo.tem_previsto %}previsto{% else %}média{% endif %}</span>{% endif %}
+  {% if l.flags.tem_data_futura %}<span class="chip chip-bad">data futura</span>{% endif %}
+  <span class="vendTotal">{{ l.kpis.total|moeda }}</span>
+</summary>
+<div class="vendBody">
+
+  <div class="tiles">
+    {{ tile(("realizado " ~ periodo.rotulo_alvo) if periodo.tem_previsto else "despesa do período",
+            l.kpis.total|moeda,
+            "", (l.kpis.qtd_documentos|num ~ " doc(s) · " ~ l.kpis.qtd_linhas|num ~ " linha(s)")
+            ~ (" · parcial, até " ~ periodo.posicao_ate|data_br if periodo.corrente else "")) }}
+    {{ tile(("previsto para " ~ periodo.rotulo_alvo) if periodo.tem_previsto
+            else "média dos 3 meses anteriores",
+            l.kpis.media_3m|moeda, "",
+            "média de " ~ periodo.base_yms|map("mes_br")|join(" + ")
+            ~ (" — base parcial: antes de 01/2024 a loja quase não era preenchida" if periodo.base_antes_piso else "")) }}
+    {% if periodo.modo == "mes" and not periodo.corrente %}
+    {{ tile("realizado vs previsto", delta_txt(l.kpis.delta_pct)|trim, delta_classe(l.kpis.delta_pct)|trim,
+            "mês fechado contra o previsto") }}
+    {% elif l.kpis.projecao is not none %}
+    {{ tile("projeção de fechamento", l.kpis.projecao|moeda, delta_classe(l.kpis.delta_pct)|trim,
+            "ritmo de " ~ periodo.dias_com_dado ~ " dia(s) · " ~ delta_txt(l.kpis.delta_pct)|trim ~ " vs previsto") }}
+    {% elif l.kpis.media_mensal_intervalo is not none %}
+    {{ tile("média mensal do período", l.kpis.media_mensal_intervalo|moeda, "",
+            periodo.qtd_meses ~ " meses no intervalo") }}
+    {% endif %}
+    {% if l.previsto_realizado and l.previsto_realizado.qtd_faltando > 0 %}
+    {{ tile("recorrentes ainda não lançadas", l.previsto_realizado.valor_faltando|moeda, "crit",
+            l.previsto_realizado.qtd_faltando|num ~ " de "
+            ~ l.previsto_realizado.qtd_recorrentes|num ~ " despesas recorrentes") }}
+    {% endif %}
+    {% if l.flags.tem_creditos %}
+    {{ tile("devoluções no período", l.kpis.total_creditos|moeda, "neg",
+            "já abatidas do total (sinal negativo)") }}
+    {% endif %}
+    {% if l.flags.tem_intercompany %}
+    {{ tile("intercompany", l.kpis.total_intercompany|moeda, "",
+            "compras no grupo Fast — flag, não filtro") }}
+    {% endif %}
+  </div>
+
+  {% if not l.flags.tem_despesa %}
+  <div class="cliente"><p class="meta" style="margin:0"><b>Sem despesa com nota no
+  período.</b> Nenhuma linha de NF de compra/serviço com esta loja no U_Loja entre
+  {{ periodo.ini|data_br }} e {{ periodo.posicao_ate|data_br }}.</p></div>
+  {% else %}
+
+  <div class="cliente">
+    <h4 style="margin-top:0">Evolução mensal <span class="mutd">(fixo × variável, despesa com nota da loja)</span></h4>
+    {% if l.graficos.evolucao %}
+    {{ legenda([("fixo (as recorrentes de hoje)", "var(--accent)"), ("variável", "var(--ag0)")]) }}
+    <div class="chartwrap rolagem">{{ desenhar(l.graficos.evolucao) }}</div>
+    {% endif %}
+    <p class="nfMeta" style="margin-top:8px">Cada barra é um mês-calendário CHEIO, dividida em
+    <b>fixo</b> (as despesas que se repetem hoje — o mesmo grupo de recorrentes do previsto ×
+    realizado) e <b>variável</b> (todo o resto). A % dentro de cada faixa é a participação dela
+    naquele mês; o valor em R$ está no tooltip de cada faixa. A última barra é o mês em que o
+    período termina{% if periodo.corrente %} — <b>ainda crescendo</b>, e com o fixo baixo porque
+    boa parte das contas do mês nem chegou{% endif %}{% if periodo.modo == "intervalo" %} —
+    intervalo que começa ou termina no meio do mês cobre só parte da primeira/última barra{% endif %}.
+    Faixa negativa (devoluções maiores que as compras no mês) entra como zero — o tooltip
+    mostra o valor real.</p>
+  </div>
+
+  <div class="cliente">
+    <h4 style="margin-top:0">Composição por categoria de despesa</h4>
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Categoria</th><th class="numc">Período</th><th class="numc">% do total</th>
+    <th class="numc">Média 3M</th>{% if periodo.modo == "mes" %}<th class="numc">{% if periodo.corrente %}Projeção vs média{% else %}Δ vs média{% endif %}</th>{% endif %}
+    </tr></thead><tbody>
+    {% for c in l.categorias %}
+    <tr>
+      <td><span class="dot" style="--c:{{ c.cor }}"></span>{{ c.rotulo }}
+        {%- if c.chave is none %} <span class="bx">serviço em conta não-despesa ou conta ainda não mapeada</span>{% endif %}</td>
+      <td class="numc"><b>{{ c.valor|moeda(false) }}</b></td>
+      <td class="numc">{{ c.pct_do_total|pct(1) if c.pct_do_total is not none else "—" }}</td>
+      <td class="numc">{{ c.media_3m|moeda(false) }}</td>
+      {% if periodo.modo == "mes" %}<td class="numc {{ delta_classe(c.delta_pct) }}">{{ delta_txt(c.delta_pct) }}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    <tr class="tr-total"><td>total</td>
+      <td class="numc">{{ l.kpis.total|moeda(false) }}</td><td class="numc"></td>
+      <td class="numc">{{ l.kpis.media_3m|moeda(false) }}</td>
+      {% if periodo.modo == "mes" %}<td class="numc {{ delta_classe(l.kpis.delta_pct) }}">{{ delta_txt(l.kpis.delta_pct) }}</td>{% endif %}
+    </tr>
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">"Gasto operacional de loja" = categoria
+    <b>operacional</b> (aluguéis, veículos, propaganda, viagens, gerais, serviços de
+    terceiros). Categoria com período zerado e média positiva = despesa que existia e
+    não veio{% if periodo.corrente %} (ou ainda não veio — mês em andamento){% endif %}.</p>
+  </div>
+
+  <div class="cliente">
+    <h4 style="margin-top:0">Maiores fornecedores do período</h4>
+    {% if l.graficos.fornecedores %}
+    <div class="chartwrap">{{ desenhar(l.graficos.fornecedores) }}</div>
+    {% endif %}
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Fornecedor</th><th class="numc">Docs</th><th class="numc">Despesa</th>
+    </tr></thead><tbody>
+    {% for f in l.fornecedores %}
+    <tr>
+      <td>{{ f.nome_fornecedor|title }} <span class="bx mono">{{ f.codigo_fornecedor }}</span>
+        {%- if f.is_intercompany == "sim" %} <span class="chip" style="--c:var(--ag0)">grupo</span>{% endif %}</td>
+      <td class="numc">{{ f.qtd_documentos|num }}</td>
+      <td class="numc"><b>{{ f.total|moeda(false) }}</b></td>
+    </tr>
+    {% endfor %}
+    {% if l.fornecedores_resto.qtd > 0 %}
+    <tr><td class="mutd">+ {{ l.fornecedores_resto.qtd|num }} outro(s) fornecedor(es)</td>
+      <td class="numc"></td>
+      <td class="numc mutd">{{ l.fornecedores_resto.total|moeda(false) }}</td></tr>
+    {% endif %}
+    </tbody></table></div>
+  </div>
+
+  <div class="cliente">
+    <h4 style="margin-top:0">No que foi gasto <span class="mutd">(por conta contábil — o nome importa; o código fica no detalhe)</span></h4>
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Despesa (conta)</th><th>Categoria</th><th class="numc">Docs</th><th class="numc">Valor</th>
+    </tr></thead><tbody>
+    {% for c in l.contas %}
+    <tr>
+      <td title="conta {{ c.conta_contabil }}">{{ c.nome_conta }}</td>
+      <td><span class="dot" style="--c:{{ c.cor_categoria }}"></span>{{ c.categoria_despesa or "sem categoria" }}</td>
+      <td class="numc">{{ c.qtd_documentos|num }}</td>
+      <td class="numc"><b>{{ c.total|moeda(false) }}</b></td>
+    </tr>
+    {% endfor %}
+    {% if l.contas_resto.qtd > 0 %}
+    <tr><td class="mutd">+ {{ l.contas_resto.qtd|num }} outra(s) conta(s)</td><td></td>
+      <td class="numc"></td>
+      <td class="numc mutd">{{ l.contas_resto.total|moeda(false) }}</td></tr>
+    {% endif %}
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">Passe o mouse sobre o nome para ver o código
+    da conta. Valor negativo = conta dominada por devolução no período.</p>
+  </div>
+
+  {% if l.flags.tem_centro %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Centro de custo e compra ordem <span class="mutd">(preenchidos na linha — adoção em rampa)</span></h4>
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Centro de custo</th><th>Compra ordem</th><th class="numc">Linhas</th><th class="numc">Valor</th>
+    </tr></thead><tbody>
+    {% for g in l.centros.grupos %}
+    <tr class="tr-total">
+      <td>{% if g.codigo_centro_custo %}<span class="mono">{{ g.codigo_centro_custo }}</span> {{ g.nome_centro_custo or "—" }}{% else %}sem centro de custo{% endif %}</td>
+      <td></td>
+      <td class="numc">{{ g.qtd_linhas|num }}</td>
+      <td class="numc"><b>{{ g.total|moeda(false) }}</b></td>
+    </tr>
+    {% for c in g.compras_ordem %}
+    <tr>
+      <td></td>
+      <td>{% if c.codigo_compra_ordem %}<span class="mono">{{ c.codigo_compra_ordem }}</span> {{ c.nome_compra_ordem or "—" }}{% else %}sem compra ordem{% endif %}</td>
+      <td class="numc">{{ c.qtd_linhas|num }}</td>
+      <td class="numc">{{ c.total|moeda(false) }}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">{{ l.centros.com_centro|num }} de
+    {{ l.centros.qtd_linhas|num }} linha(s) do período ({{ l.centros.pct_com_centro|pct(1) }})
+    trazem centro de custo na linha, e {{ l.centros.com_compra_ordem|num }} trazem compra ordem.
+    Só contam os códigos da lista oficial; uma compra ordem pode aparecer em mais de um centro
+    de custo.</p>
+  </div>
+  {% elif l.centros.qtd_linhas > 0 %}
+  <p class="nfMeta">Centro de custo e compra ordem por linha: nenhuma das
+  <b>{{ l.centros.qtd_linhas|num }}</b> linha(s) do período traz esses campos — preenchimento em
+  rampa de adoção no SAP; a seção aparece quando houver dado.</p>
+  {% endif %}
+
+  {% if l.previsto_realizado %}
+  {% set pr = l.previsto_realizado %}
+  <details class="bloco" open>
+  <summary>
+    <span class="blocoTit">Previsto × Realizado · {{ pr.rotulo }}</span>
+    <span class="blocoResumo">previsto <b>{{ pr.total_previsto|moeda }}</b>
+    · realizado <b>{{ pr.total_realizado|moeda }}</b>
+    {%- if pr.parcial %} <span class="mutd">(parcial)</span>{% else %}
+    <span class="{{ delta_classe(pr.delta_pct) }}">{{ delta_txt(pr.delta_pct) }}</span>{% endif %}</span>
+  </summary>
+  <div class="blocoBody">
+    <p class="meta"><b>Previsto</b> = média dos 3 meses fechados anteriores
+    ({{ pr.base_yms|map("mes_br")|join(" + ") }}), aberta em <b>recorrente</b> (mesmo
+    fornecedor + mesma conta nos 3 meses → média dos 3) + <b>variável</b> (o resto → média).
+    <b>Realizado</b> = o que veio em {{ pr.rotulo }} no mesmo fornecedor × conta.
+    Nos meses-base,
+    {% if pr.pct_recorrente is not none %}<b>{{ pr.pct_recorrente|pct(0) }}</b>
+    da despesa da loja foi recorrente.{% endif %}
+    Faixa observada: <b>{{ pr.faixa_min|moeda }}</b> a <b>{{ pr.faixa_max|moeda }}</b> por mês.</p>
+    {% if pr.parcial %}
+    <div class="aviso"><b>{{ pr.rotulo|title }} ainda não fechou</b> — o realizado vai só
+    até {{ pr.data_corte|data_br }}. As linhas <b>destacadas, com "—"</b> são recorrentes
+    sem lançamento no mês{% if pr.qtd_faltando > 0 %}: {{ pr.qtd_faltando|num }} de
+    {{ pr.qtd_recorrentes|num }}, {{ pr.valor_faltando|moeda }} previstos{% endif %}.
+    Não leia a diferença do total como erro de previsão.</div>
+    {% endif %}
+    {% if pr.base_incompleta %}
+    <div class="aviso">Um ou mais meses-base têm despesa ~zero — histórico incompleto
+    (loja nova ou lançamentos atrasados). Trate este previsto como frágil.</div>
+    {% endif %}
+    {% if pr.recorrentes %}
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Despesa recorrente</th><th>Fornecedor</th>
+    {% for m in pr.base_yms %}<th class="numc">{{ m|mes_br }}</th>{% endfor %}
+    <th class="numc">{{ pr.ym_alvo|mes_br }} previsto</th>
+    <th class="numc">{{ pr.ym_alvo|mes_br }} realizado{% if pr.parcial %}*{% endif %}</th>
+    </tr></thead><tbody>
+    {% for r in pr.recorrentes %}
+    <tr{% if r.nao_veio %} class="linha-destaque"{% endif %}>
+      <td title="conta {{ r.conta_contabil }}">{{ r.nome_conta }}</td>
+      <td class="forn">{{ r.nome_fornecedor|title }}<span class="bx mono">{{ r.codigo_fornecedor }}</span></td>
+      {% for v in r.valores %}<td class="numc">{{ v|moeda(false) }}</td>{% endfor %}
+      <td class="numc"><b>{{ r.previsto|moeda(false) }}</b></td>
+      {# realizado None (par sem lançamento no mês) já sai como "—" pelo filtro
+         moeda; 0,00 é outra coisa — NF e devolução se anulando #}
+      <td class="numc">{{ r.realizado|moeda(false) }}</td>
+    </tr>
+    {% endfor %}
+    {% if pr.resto_qtd > 0 %}
+    <tr><td class="mutd" colspan="2">+ {{ pr.resto_qtd|num }} recorrente(s) menor(es)</td>
+      {% for m in pr.base_yms %}<td class="numc"></td>{% endfor %}
+      <td class="numc mutd">{{ pr.resto_previsto|moeda(false) }}</td>
+      <td class="numc mutd">{{ pr.resto_realizado|moeda(false) }}</td></tr>
+    {% endif %}
+    <tr class="tr-total"><td colspan="2">recorrente ({{ pr.qtd_recorrentes|num }} despesas)</td>
+      {% for m in pr.base_yms %}<td class="numc"></td>{% endfor %}
+      <td class="numc">{{ pr.recorrente_previsto|moeda(false) }}</td>
+      <td class="numc">{{ pr.recorrente_realizado|moeda(false) }}</td></tr>
+    <tr class="tr-total"><td colspan="2">+ variável</td>
+      {% for m in pr.base_yms %}<td class="numc"></td>{% endfor %}
+      <td class="numc">{{ pr.variavel_previsto|moeda(false) }}</td>
+      <td class="numc">{{ pr.variavel_realizado|moeda(false) }}</td></tr>
+    <tr class="tr-total"><td colspan="2">= total {{ pr.rotulo }}</td>
+      {% for m in pr.base_yms %}<td class="numc"></td>{% endfor %}
+      <td class="numc"><b>{{ pr.total_previsto|moeda(false) }}</b></td>
+      <td class="numc"><b>{{ pr.total_realizado|moeda(false) }}</b></td></tr>
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">
+    {%- if pr.parcial %}* realizado parcial, até {{ pr.data_corte|data_br }}.
+    Linha destacada com "—" = recorrente sem lançamento no mês; "0,00" é outra coisa
+    (nota e devolução se anulando).
+    {%- else %}Mês fechado: esta tabela é a conferência do método — o que ele previa
+    contra o que de fato veio, despesa a despesa.{% endif %}
+    O previsto é referência de planejamento, não compromisso: despesa nova, reajuste ou
+    corte não são previsíveis a partir do histórico. Recorrente + variável = média móvel
+    do total por construção (as duas metades usam média) — a decomposição mostra ONDE o
+    gasto é previsível, não muda o total.</p>
+    {% if pr.variaveis %}
+    <details class="drill" style="margin-top:12px">
+    <summary>
+      <span class="drillTit">O que é variável
+        <span class="mutd">({{ pr.qtd_variaveis|num }} despesa(s) fora do padrão{% if pr.qtd_variaveis_novos > 0 %} ·
+        {{ pr.qtd_variaveis_novos|num }} sem histórico{% endif %})</span></span>
+      <span class="drillVal">previsto {{ pr.variavel_previsto|moeda }} · realizado
+        {{ pr.variavel_realizado|moeda }}</span>
+    </summary>
+    <div class="drillBody">
+      <p class="nfMeta">Tudo que <b>não</b> se repetiu nos 3 meses-base: compra pontual,
+      fornecedor eventual, serviço avulso. No previsto, cada uma entra pela soma dos meses
+      em que apareceu ÷ 3; no realizado, pelo que lançou em {{ pr.rotulo }}.
+      <b>Sem histórico</b> = fornecedor × conta que não aparece em NENHUM mês-base — gasto
+      estreando no mês. Previsto <b>0,00</b> com realizado cheio = exatamente isso;
+      realizado <b>—</b> = variável do histórico que não se repetiu (o esperado).</p>
+      <div class="twrap"><table class="nowrap"><thead><tr>
+      <th>Despesa (conta)</th><th>Fornecedor</th>
+      <th class="numc">Previsto</th>
+      <th class="numc">Realizado{% if pr.parcial %}*{% endif %}</th>
+      </tr></thead><tbody>
+      {% for v in pr.variaveis %}
+      <tr{% if v.novo %} class="linha-destaque"{% endif %}>
+        <td title="conta {{ v.conta_contabil }}">{{ v.nome_conta }}</td>
+        <td class="forn">{{ v.nome_fornecedor|title }}<span class="bx mono">{{ v.codigo_fornecedor }}</span>
+          {%- if v.novo %} <span class="chip" style="--c:var(--ag0)">sem histórico</span>{% endif %}</td>
+        <td class="numc">{{ v.previsto|moeda(false) }}</td>
+        <td class="numc"><b>{{ v.realizado|moeda(false) }}</b></td>
+      </tr>
+      {% endfor %}
+      {% if pr.variaveis_resto_qtd > 0 %}
+      <tr><td class="mutd" colspan="2">+ {{ pr.variaveis_resto_qtd|num }} outra(s) despesa(s) variável(is)</td>
+        <td class="numc mutd">{{ pr.variaveis_resto_previsto|moeda(false) }}</td>
+        <td class="numc mutd">{{ pr.variaveis_resto_realizado|moeda(false) }}</td></tr>
+      {% endif %}
+      <tr class="tr-total"><td colspan="2">total variável</td>
+        <td class="numc">{{ pr.variavel_previsto|moeda(false) }}</td>
+        <td class="numc">{{ pr.variavel_realizado|moeda(false) }}</td></tr>
+      </tbody></table></div>
+    </div>
+    </details>
+    {% endif %}
+    {% else %}
+    <p class="meta">Nenhuma despesa recorrente detectada nos meses-base — o previsto é
+    só a média dos 3 meses ({{ pr.total_previsto|moeda }}), contra
+    {{ pr.total_realizado|moeda }} realizados.</p>
+    {% endif %}
+  </div>
+  </details>
+  {% endif %}
+
+  <details class="bloco"{% if l.kpis.qtd_documentos <= 12 %} open{% endif %}>
+  <summary>
+    <span class="blocoTit">Nota a nota</span>
+    <span class="mutd" style="font-size:12.5px">{{ l.kpis.qtd_documentos|num }} documento(s) · clique num documento p/ abrir as linhas · ordenado por materialidade</span>
+    <span class="blocoResumo">total <b>{{ l.kpis.total|moeda }}</b>{% if l.flags.truncado_docs %} · exibindo {{ l.docs|length }}/{{ l.qtd_docs_total }}{% endif %}</span>
+  </summary>
+  <div class="blocoBody">
+  {% if l.flags.truncado_docs %}
+  <div class="aviso">Detalhe limitado aos {{ l.docs|length }} documentos de maior valor
+  (em módulo) — a loja tem {{ l.qtd_docs_total }} documentos no período. Os totais do
+  topo cobrem TODOS.</div>
+  {% endif %}
+  {% for d in l.docs %}
+  <details class="nf">
+  <summary>
+    <span class="nfNum">{% if d.tipo_documento == "credito" %}Devolução{% else %}NF{% endif %}
+    <b>{{ d.numero_documento }}</b></span>
+    <span class="nfMeta">{{ d.data|data_curta }} · {{ d.fornecedor_nome|title }}
+      <span class="mono">{{ d.fornecedor_codigo }}</span> ·
+      {{ d.linhas|length }} linha(s){% if d.tipo_nota %} · {{ d.tipo_nota }}{% endif %}</span>
+    {% if d.tipo_documento == "credito" %}<span class="chip chip-ok">abate</span>{% endif %}
+    {% if d.intercompany %}<span class="chip" style="--c:var(--ag0)">grupo</span>{% endif %}
+    <span class="nfSaldo{% if d.total < 0 %} neg{% endif %}">{{ d.total|moeda }}</span>
+  </summary>
+  <div class="nfBody">
+    {% if d.observacoes %}
+    <p class="cadeia"><small>observações do documento: {{ d.observacoes }}</small></p>
+    {% endif %}
+    <div class="twrap"><table class="nowrap"><thead><tr>
+    <th>Linha</th><th>Despesa</th><th>Conta</th><th>Categoria</th>
+    {% if l.flags.tem_centro %}<th>Centro de custo · Compra ordem</th>{% endif %}
+    <th class="numc">Qtde</th><th class="numc">Valor</th>
+    </tr></thead><tbody>
+    {% for ln in d.linhas %}
+    <tr>
+      <td class="mono">{{ ln.numero_linha }}</td>
+      <td>{% if ln.codigo_item %}<span class="bx mono">{{ ln.codigo_item }}</span> {% endif %}{{ ln.descricao }}</td>
+      <td title="conta {{ ln.conta_contabil }}">{{ ln.nome_conta }}</td>
+      <td>{{ ln.categoria or "—" }}</td>
+      {% if l.flags.tem_centro %}<td>{{ ln.centro or "—" }}{% if ln.compra_ordem %} · {{ ln.compra_ordem }}{% endif %}</td>{% endif %}
+      <td class="numc">{{ ln.quantidade|num if ln.quantidade is not none else "—" }}</td>
+      <td class="numc"><b>{{ ln.valor|moeda(false) }}</b></td>
+    </tr>
+    {% endfor %}
+    <tr class="tr-total"><td></td><td>total do documento</td><td></td><td></td>
+      {% if l.flags.tem_centro %}<td></td>{% endif %}
+      <td class="numc"></td>
+      <td class="numc">{{ d.total|moeda(false) }}</td></tr>
+    </tbody></table></div>
+  </div>
+  </details>
+  {% endfor %}
+  </div>
+  </details>
+
+  {# ==== compromissos do mes SEGUINTE (so com o mes do relatorio em andamento).
+     Fica por ULTIMO na secao da loja, depois do nota a nota: primeiro tudo
+     sobre o mes pedido, e so entao o olhar pra frente. #}
+  {% if l.previsto_realizado and l.previsto_realizado.compromissos %}
+  {% set cp = l.previsto_realizado.compromissos %}
+  <details class="bloco" open>
+  <summary>
+    <span class="blocoTit">{{ cp.rotulo|title }} · o que já está comprometido</span>
+    <span class="blocoResumo">comprometido <b>{{ cp.comprometido|moeda }}</b>
+    · variável esperada <b>{{ cp.variavel_esperada|moeda }}</b></span>
+  </summary>
+  <div class="blocoBody">
+    <p class="meta">Isto <b>não</b> é uma segunda previsão: é a lista do que já está
+    contratado para {{ cp.rotulo }} — as {{ cp.qtd_recorrentes|num }} despesas que se
+    repetem todo mês — mais o que costuma vir de variável em cima disso.
+    <b>A previsão fechada de {{ cp.rotulo }} sai quando {{ periodo.rotulo_alvo }} fechar</b>,
+    porque só aí existe um mês novo de histórico.</p>
+    <div class="twrap" style="margin-top:10px"><table class="nowrap"><thead><tr>
+    <th>Despesa que vai chegar</th><th>Fornecedor</th><th class="numc">Valor típico</th>
+    </tr></thead><tbody>
+    {% for r in cp.recorrentes %}
+    <tr>
+      <td title="conta {{ r.conta_contabil }}">{{ r.nome_conta }}</td>
+      <td class="forn">{{ r.nome_fornecedor|title }}<span class="bx mono">{{ r.codigo_fornecedor }}</span></td>
+      <td class="numc"><b>{{ r.previsto|moeda(false) }}</b></td>
+    </tr>
+    {% endfor %}
+    {% if cp.resto_qtd > 0 %}
+    <tr><td class="mutd" colspan="2">+ {{ cp.resto_qtd|num }} recorrente(s) menor(es)</td>
+      <td class="numc mutd">{{ cp.resto_previsto|moeda(false) }}</td></tr>
+    {% endif %}
+    <tr class="tr-total"><td colspan="2">comprometido em {{ cp.rotulo }}</td>
+      <td class="numc"><b>{{ cp.comprometido|moeda(false) }}</b></td></tr>
+    <tr class="tr-total"><td colspan="2">+ variável esperada
+      <span class="mutd">(média do que sobrou fora das recorrentes em
+      {{ periodo.base_yms|map("mes_br")|join(" + ") }})</span></td>
+      <td class="numc">{{ cp.variavel_esperada|moeda(false) }}</td></tr>
+    <tr class="tr-total"><td colspan="2">= referência para {{ cp.rotulo }}</td>
+      <td class="numc"><b>{{ cp.total|moeda(false) }}</b></td></tr>
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">Os dois números saem dos <b>mesmos 3 meses
+    fechados</b> ({{ periodo.base_yms|map("mes_br")|join(" + ") }}):
+    <b>"valor típico"</b> de cada linha = média dos 3 meses daquela conta com aquele
+    fornecedor; <b>variável esperada</b> = média do que sobrou nesses 3 meses depois de
+    tirar todas as recorrentes (compra pontual, fornecedor eventual, serviço avulso). A
+    variável não vem em lista porque, por definição, não se sabe QUAL despesa avulsa vai
+    aparecer — só quanto costuma aparecer.
+    Medimos que nenhum método de previsão erra menos que ~25% no total de um mês — por isso
+    a seção separa o que é <b>compromisso</b> (chega de qualquer jeito) do que é
+    <b>aposta</b> (a variável, que ninguém prevê). Reajuste, contrato novo ou corte não
+    aparecem aqui: só o que o histórico já mostrou.</p>
+  </div>
+  </details>
+  {% endif %}
+  {% endif %}
+</div>
+</details>
+{% endif %}
+{% endfor %}
+
+{# ==================================================== APENDICE #}
+<h2>Apêndice · metodologia</h2>
+<div class="cliente">
+  <ul class="notas" style="margin:0">
+  <li><b>Fonte:</b> <span class="mono">mart_financeiro.wide_despesas</span>, braço
+  <span class="mono">'nota'</span> — despesa COM documento fiscal (NF de compra e de
+  serviço), no grão linha do documento. A loja é o <span class="mono">U_Loja</span> da NF;
+  a data é a do documento (TaxDate), a mesma da DRE. Devolução de compra entra com sinal negativo e abate.
+  A tabela já entra filtrada a despesa (serviço OU conta de natureza 'despesa') — a régua
+  é a mesma do DW inteiro.</li>
+  <li><b>O que fica fora deste relatório:</b> despesa SEM nota (juros de mora, tarifas
+  bancárias, lançamentos manuais do razão — braço 'sem_nota'
+  {%- if fora_escopo %}, {{ fora_escopo.sem_nota|moeda }} no período{% endif %}) não tem
+  loja por natureza; e despesa com nota SEM loja atribuída na NF
+  {%- if fora_escopo %} ({{ fora_escopo.nota_sem_loja|moeda }} em
+  {{ fora_escopo.qtd_nota_sem_loja|num }} linha(s)){% endif %} não aparece em NENHUM
+  relatório de loja. A soma das lojas, portanto, é MENOR que a despesa total da empresa.</li>
+  <li><b>Régua única ({{ periodo.base_yms|map("mes_br")|join(" + ") }}):</b> a média
+  mensal dos 3 meses-calendário FECHADOS anteriores ao período serve às duas coisas —
+  é a base de comparação dos KPIs e {% if periodo.tem_previsto %}é o <b>previsto</b> do
+  mês{% else %}seria o previsto, se o período fosse um mês{% endif %}. No mês em
+  andamento, o comparável é a <b>projeção de fechamento</b> (total até D-1 × dias do mês
+  ÷ dias decorridos) — não o total parcial.</li>
+  {% if periodo.tem_previsto %}
+  <li><b>Previsto × Realizado ({{ periodo.rotulo_alvo }}):</b> o previsto é do
+  <b>próprio mês do relatório</b>, nunca do seguinte — a base de 3 meses fechados prevê o
+  mês imediatamente após ela (prever o mês seguinte exigiria este já fechado). Previsto =
+  média móvel dos 3, aberta em recorrente (par fornecedor × conta presente nos 3 meses,
+  pela média) + variável (resto, pela média); realizado = o mesmo par no mês. Mês parcial
+  nunca entra na base. Em <b>mês fechado</b> a seção é o backtest do método; em <b>mês
+  corrente</b>, o checklist do que falta lançar.</li>
+  {% else %}
+  <li><b>Previsto × Realizado:</b> não aparece em relatório por INTERVALO de datas — o
+  método prevê um mês-calendário cheio a partir de três, e uma janela quebrada no meio do
+  mês não tem "o mês do relatório". Peça por competência (mês) para ver essa seção.</li>
+  {% endif %}
+  <li><b>Categorias:</b> classificação canônica do DW por conta contábil
+  (operacional / pessoal / financeira / tributária / outras). "Gasto operacional de
+  loja" = categoria operacional. "Sem categoria" = linha de serviço lançada em conta que
+  não é de natureza despesa, ou conta de despesa nova ainda não mapeada nas categorias
+  (vigiada por teste no DW).</li>
+  <li><b>Intercompany</b> (compras entre empresas do grupo) é flag, nunca filtro — os
+  totais incluem tudo; o recorte aparece nos KPIs e no chip "grupo".</li>
+  <li><b>Centro de custo e compra ordem por linha:</b> campos nativos do SAP, preenchidos
+  pelo operador na linha do documento e em rampa de adoção desde ago/2026. Só contam os
+  códigos da lista oficial; o que não foi preenchido fica sem classificação (nada é deduzido
+  da loja). Uma compra ordem pode contribuir para mais de um centro de custo.</li>
+  <li><b>Limites do relatório:</b> detalhe até {{ limites.docs_detalhe|num }} documentos
+  por loja (ordenado por materialidade; os totais cobrem tudo) e até
+  {{ limites.recorrentes|num }} recorrentes listadas no previsto × realizado (o resto
+  entra somado numa linha).
+  KPIs e composições vêm de agregados SQL, nunca de lista truncada.</li>
+  </ul>
+</div>
+
+<footer>
+Relatório gerado em {{ gerado_em }} pelo JARVIS (tool relatorio_despesas) · período
+{{ periodo.rotulo }} · DW Fast (SAP_MIRROR, somente leitura) · documento interno; contém
+dados de fornecedores e valores de compra (LGPD/confidencial) — não redistribuir fora de
+financeiro/gestão.
+</footer>
+
+</div>
+</body>
+</html>

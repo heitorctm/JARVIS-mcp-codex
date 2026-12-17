@@ -21,6 +21,10 @@ __pycache__/
 exports/
 output/
 *.tmp
+/*.xlsx
+/*.csv
+/*.html
+/*.pdf
 
 # Sistema
 Thumbs.db

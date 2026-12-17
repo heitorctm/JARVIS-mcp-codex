@@ -1,0 +1,567 @@
+{#-
+Relatorio de contas a pagar por fornecedor (1 fornecedor por arquivo).
+Contexto: relatorios/contas_a_pagar/dados.py::montar_contexto().
+Secoes: 1 resumo · 2 vencidos nota a nota · 3 analises e KPIs · 4 a vencer · apendice.
+Espelho do relatorio de contas a receber, do lado PASSIVO: "vencido" = NOS em
+atraso com o fornecedor; "a vencer" = desembolso futuro; "creditos" = moeda
+nossa com ele (devolucoes/pagamentos nao aplicados), a abater antes de pagar.
+Todas as secoes degradam com elegancia quando o fornecedor nao tem o estado
+(sem vencido / sem a vencer / sem pagas) — as flags do contexto decidem.
+-#}
+{% from "_graficos.html.j2" import desenhar, legenda %}
+{% from "_componentes.html.j2" import tile, chip_atraso, strip_aging %}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ fornecedor.nome|title }} ({{ fornecedor.codigo }}) — Contas a Pagar · Fast</title>
+<style>
+{% include "_estilos.css" %}
+</style>
+</head>
+<body>
+<div class="wrap doc-pagar">
+
+<header class="top">
+  <div class="eyebrow">Fast Sistemas Construtivos · Financeiro · Contas a Pagar</div>
+  <h1>{{ fornecedor.nome|title }} — contas a pagar</h1>
+  <p class="meta">Posição de <b>{{ posicao_de|data_br }}</b> · fonte <span class="mono">mart_financeiro</span> (SAP_MIRROR)
+  · <span class="mono">{{ fornecedor.codigo }}</span> · {{ fornecedor.documento }} · {{ fornecedor.grupo }}
+  {%- if fornecedor.filiais %} · compra mais por {{ fornecedor.filiais[0].filial }}{% endif %}
+  {%- if flags.eh_intercompany %} · <b class="crit">parceiro INTERCOMPANY</b>{% endif %}</p>
+</header>
+
+<div class="tiles">
+  {{ tile("a pagar em aberto", posicao.total_devido|moeda) }}
+  {{ tile("já vencido (em atraso)", posicao.total_vencido|moeda, "crit",
+          "(" ~ flags.pct_vencido|pct(0) ~ " do a pagar)" if posicao.total_devido else "") }}
+  {{ tile("a vencer", posicao.total_a_vencer|moeda, "",
+          "(" ~ flags.pct_a_vencer|pct(0) ~ " do a pagar)" if posicao.total_a_vencer else "nenhuma parcela futura") }}
+  {{ tile("créditos com o fornecedor", "−" ~ posicao.total_creditos|moeda if posicao.total_creditos else "R$ 0,00") }}
+  {{ tile("posição líquida", posicao.saldo_liquido|moeda) }}
+</div>
+<div class="tiles">
+  {{ tile("parcelas abertas", posicao.qtd_parcelas_abertas|num, "",
+          "em " ~ posicao.qtd_nfs_abertas ~ " NFs de entrada" if posicao.qtd_nfs_abertas else "") }}
+  {{ tile("maior atraso nosso", (posicao.dias_atraso_max ~ " dias") if flags.tem_vencido else "—") }}
+  {{ tile("atraso médio ponderado",
+          (vencidas.kpis.atraso_ponderado|round(1)|string|replace(".", ",") ~ " dias") if vencidas.kpis else "—",
+          "", "das vencidas em aberto" if vencidas.kpis else "") }}
+  {{ tile("próximo desembolso", posicao.proxima_parcela_em|data_curta if posicao.proxima_parcela_em else "—",
+          "", posicao.valor_proxima_parcela|moeda if posicao.valor_proxima_parcela else "") }}
+  {% if contexto_carteira.rank_devido %}
+  {{ tile("ranking na carteira", contexto_carteira.rank_devido ~ "º", "", "maior fornecedor por dívida aberta (sem intercompany)") }}
+  {% else %}
+  {{ tile("suspeitas de cancelamento", posicao.qtd_suspeitas|num) }}
+  {% endif %}
+</div>
+
+{# ==================================================== SECAO 1 #}
+<h2>1 · Resumo da posição</h2>
+<div class="cliente">
+  <h4 style="margin-top:0">Dívida aberta com o fornecedor por faixa de atraso</h4>
+  {% if strip %}
+  {{ strip_aging(strip) }}
+  {% else %}
+  <p class="meta">Nenhuma dívida em aberto com este fornecedor na posição de hoje.</p>
+  {% endif %}
+  {% if graficos.aging or graficos.venc_emissao %}
+  <div class="cols" style="margin-top:16px">
+    {% if graficos.aging %}
+    <div><h5>Aging (todas as faixas)</h5><div class="chartwrap">{{ desenhar(graficos.aging) }}</div></div>
+    {% endif %}
+    {% if graficos.venc_emissao %}
+    <div><h5>Saldo vencido por mês de emissão da nota</h5>
+      <div class="chartwrap">{{ desenhar(graficos.venc_emissao) }}</div></div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <h4>Análise</h4>
+  <ul class="notas">
+  {% if flags.tem_vencido and flags.tem_a_vencer %}
+  <li><b>Carteira mista.</b> Do total a pagar de {{ posicao.total_devido|moeda }},
+    {{ flags.pct_a_vencer|pct(0) }} ({{ posicao.total_a_vencer|moeda }}) ainda vão vencer
+    e {{ flags.pct_vencido|pct(0) }} ({{ posicao.total_vencido|moeda }}) já estão vencidos.</li>
+  {% elif flags.tem_vencido %}
+  <li><b>Todo o a pagar já está vencido</b> ({{ posicao.total_vencido|moeda }}) —
+    não há nenhuma parcela futura contratada.</li>
+  {% elif flags.tem_a_vencer %}
+  <li><b>Nada vencido.</b> Todo o a pagar ({{ posicao.total_a_vencer|moeda }}) está no prazo.</li>
+  {% else %}
+  <li><b>Sem dívida em aberto.</b> A relação com o fornecedor está no histórico de pagas e créditos.</li>
+  {% endif %}
+  {% if flags.tem_vencido %}
+    {% if flags.nada_acima_90 %}
+  <li><b>Atraso máximo de {{ posicao.dias_atraso_max }} dias</b> — nada vencido acima de 90 dias.</li>
+    {% else %}
+  <li><b>Há vencidos antigos:</b>
+    {{ (posicao.faixas_vencido["91-180"] + posicao.faixas_vencido["acima de 180"])|moeda }}
+    acima de 90 dias de atraso (máximo: {{ posicao.dias_atraso_max }} dias).</li>
+    {% endif %}
+    {% if vencidas.kpis and vencidas.kpis.qtd_sem_baixa %}
+  <li><b>{{ vencidas.kpis.qtd_sem_baixa }} parcela(s) vencida(s) sem nenhum pagamento</b>
+    ({{ vencidas.kpis.valor_sem_baixa|moeda }}).
+    {%- if vencidas.kpis.qtd_residuo %} Outras {{ vencidas.kpis.qtd_residuo }} são resíduo
+    (saldo de centavos após baixa) — caso de baixa de resíduo, não de pagamento.{% endif %}</li>
+    {% endif %}
+  {% endif %}
+  {% if posicao.qtd_bloqueadas %}
+  <li><b>{{ posicao.qtd_bloqueadas }} parcela(s) aberta(s) com pagamento BLOQUEADO no SAP</b> —
+    conferir o motivo do bloqueio antes de programar o desembolso.</li>
+  {% endif %}
+  {% if flags.tem_creditos %}
+  <li><b>Há {{ posicao.total_creditos|moeda }} de créditos nossos com o fornecedor</b>
+    (devoluções {{ posicao.credito_nc|moeda }} + pagamentos não aplicados {{ posicao.credito_pagamento|moeda }}
+    {%- if posicao.credito_razao > 0.01 %} + razão {{ posicao.credito_razao|moeda }}{% endif %};
+    o mais antigo com {{ posicao.idade_credito_max }} dias).
+    {%- if posicao.credito_cobre_vencido %} <b>O crédito cobre o vencido</b> — abater antes
+    de qualquer pagamento.{% elif flags.tem_vencido %} Abater do próximo pagamento.{% endif %}</li>
+  {% endif %}
+  {% if posicao.pre_lancamento_qtd %}
+  <li><b>{{ posicao.pre_lancamento_qtd }} pré-lançamento(s) em aberto</b>
+    ({{ posicao.pre_lancamento_valor|moeda }}) — dívida PROVISÓRIA (draft não postado,
+    fora do razão), incluída no total a pagar.</li>
+  {% endif %}
+  {% if flags.tendencia %}
+  <li><b>Tendência: {{ flags.tendencia.direcao }}.</b> O nosso atraso médio de pagamento foi de
+    {{ flags.tendencia.de|dias_rel }} ({{ flags.tendencia.ano_de }}) para
+    {{ flags.tendencia.para|dias_rel }} ({{ flags.tendencia.ano_para }}).</li>
+  {% endif %}
+  {% if flags.compra_recente_dias is not none and flags.compra_recente_dias <= 30 %}
+  <li><b>Fornecedor ativo:</b> a última NF de entrada foi emitida há {{ flags.compra_recente_dias }} dia(s).</li>
+  {% endif %}
+  {% if flags.tem_vencido and contexto_carteira.carteira_vencido and not flags.eh_intercompany %}
+  <li><b>Peso na carteira de fornecedores:</b> {{ contexto_carteira.part_vencido_pct|pct(2) }} de todo
+    o vencido a pagar de mercado ({{ contexto_carteira.carteira_vencido|moeda }})
+    {%- if contexto_carteira.part_a_vencer_pct > 0.5 %} e {{ contexto_carteira.part_a_vencer_pct|pct(1) }}
+    de todo o a-vencer{% endif %}
+    {%- if contexto_carteira.rank_devido %}; {{ contexto_carteira.rank_devido }}º maior fornecedor
+    por dívida aberta{% endif %}.</li>
+  {% endif %}
+  {% if posicao.qtd_suspeitas %}
+  <li><b>{{ posicao.qtd_suspeitas }} parcela(s) em quarentena de cancelamento não propagado</b> —
+    transitório; a ingestão horária (OPCH full) converge sozinha no próximo ciclo.</li>
+  {% endif %}
+  {% if flags.eh_intercompany %}
+  <li><b>Parceiro intercompany</b> (grupo DCS/Fast): este relatório reflete operação interna,
+    não um fornecedor de mercado.</li>
+  {% endif %}
+  </ul>
+</div>
+
+{# ==================================================== SECAO 2 #}
+<h2>2 · Vencidos nota a nota</h2>
+{% if flags.tem_vencido and vencidas.kpis %}
+<p class="meta">Estamos em atraso em {{ vencidas.kpis.qtd }} parcela(s) de {{ vencidas.kpis.qtd_nf }} NF(s)
+de entrada, somando <b>{{ vencidas.kpis.saldo|moeda }}</b>. "Baixado" = PaidToDate da parcela
+(dinheiro + créditos + adiantamentos aplicados).
+{%- if flags.vencido_nao_nf %} Além das notas abaixo, há {{ flags.vencido_nao_nf|moeda }} de
+vencido que não é NF (adiantamentos a fornecedor/lançamentos de razão) — compõem o total vencido
+do topo, mas não têm nota para detalhar aqui.{% endif %}</p>
+{% if vencidas.truncado %}
+<div class="aviso">Tabela limitada às {{ vencidas.linhas|length }} parcelas de maior atraso —
+o fornecedor tem mais parcelas vencidas do que o teto do relatório.</div>
+{% endif %}
+
+<div class="twrap"><table class="nowrap"><thead><tr>
+<th>NF entrada</th><th>NF fornecedor</th><th>Parc.</th><th>Emissão</th><th>Venc.</th>
+<th class="numc">Atraso</th><th class="numc">Valor</th><th class="numc">Baixado</th>
+<th class="numc">Saldo</th><th>Método</th><th>Filial</th><th>Situação</th>
+</tr></thead><tbody>
+{% for p in vencidas.linhas %}
+<tr{% if p.valor_baixado %} class="linha-destaque"{% endif %}>
+  <td class="mono">{{ p.numero_documento }}</td>
+  <td class="mono">{{ p.referencia_nf or "—" }}</td>
+  <td class="mono">{{ p.numero_parcela }}</td>
+  <td>{{ p.data_emissao|data_curta }}</td><td>{{ p.data_vencimento|data_curta }}</td>
+  <td class="numc"><span class="dot" style="--c:{{ p.cor_faixa }}"></span>{{ p.dias_atraso }}</td>
+  <td class="numc">{{ p.valor_parcela|moeda(false) }}</td>
+  <td class="numc">{{ p.valor_baixado|moeda(false) if p.valor_baixado else "—" }}</td>
+  <td class="numc"><b>{{ p.saldo_aberto|moeda(false) }}</b></td>
+  <td>{{ p.metodo_rotulo }}</td><td>{{ p.filial_rotulo }}</td>
+  <td>{% if p.bloqueio_pagamento == "sim" %}<span class="chip chip-bad">bloqueada</span>
+      {%- elif p.valor_baixado and p.saldo_aberto <= 1.0 %}resíduo (quase quitada)
+      {%- elif p.valor_baixado %}baixa parcial{% else %}sem pagamento{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+
+<h4>Dossiê por NF <span class="mutd">(todas as parcelas de cada nota — pagas, vencidas e a vencer)</span></h4>
+{% if dossie.truncado %}
+<div class="aviso">Dossiê limitado às {{ dossie.nfs|length }} NFs de maior atraso
+(de {{ dossie.qtd_total }} com parcela vencida).</div>
+{% endif %}
+{% for nf in dossie.nfs %}
+<details class="nf">
+<summary>
+  <span class="nfNum">NF <b>{{ nf.numero_documento }}</b>
+    {%- if nf.referencia_nf %} <span class="mutd">· ref {{ nf.referencia_nf }}</span>{% endif %}</span>
+  <span class="nfMeta">{{ nf.data_emissao|data_curta }} · {{ nf.qtd_vencidas }} de
+    {{ nf.qtd_parcelas }} parcela(s) vencida(s) · {{ nf.metodo }}</span>
+  {{ chip_atraso(nf.max_atraso, nf.cor_max) }}
+  {% if nf.tem_bloqueio %}<span class="chip chip-bad">bloqueio de pagamento</span>{% endif %}
+  <span class="nfSaldo">{{ nf.saldo_vencido|moeda }}</span>
+</summary>
+<div class="nfBody">
+  {% for b in nf.baixas %}
+  <p class="cadeia">{{ "Encontro" if b.origem_baixa == "reconciliacao" else "Pagamento" }}
+    <b>{{ b.numero_origem }}</b> <small>{{ b.data_baixa|data_br }}</small>
+    <span class="seta">&rarr;</span>
+    {%- if b.origem_baixa == "reconciliacao" %} {{ b.contrapartida_encontro or "aplicação direta" }}
+    {%- else %} {{ b.nome_banco_liquidado or "sem banco identificado" }}{% endif %}
+    <span class="seta">&rarr;</span> <b>{{ b.valor_aplicado|moeda }}</b> aplicados na
+    parcela {{ b.numero_parcela }}.
+    {% if b.residuo <= 1.0 %}<small>Restou resíduo de {{ b.residuo|moeda }} —
+    caso de baixa de resíduo, não de pagamento.</small>{% endif %}</p>
+  {% else %}
+  <p class="cadeia mutd">Nenhuma baixa nas parcelas vencidas desta NF.</p>
+  {% endfor %}
+  <div class="twrap"><table><thead><tr>
+  <th>Parc.</th><th>Venc.</th><th class="numc">Atraso</th><th class="numc">Valor</th>
+  <th class="numc">Baixado</th><th class="numc">Saldo</th><th>Situação</th>
+  </tr></thead><tbody>
+  {% for p in nf.parcelas %}
+  <tr>
+    <td class="mono">{{ p.numero_parcela }}</td><td>{{ p.data_vencimento|data_curta }}</td>
+    <td class="numc">{% if p.status_parcela == "aberto" and (p.dias_atraso or 0) > 0 -%}
+      <span class="dot" style="--c:{{ p.cor_faixa }}"></span>{{ p.dias_atraso }}{% else %}—{% endif %}</td>
+    <td class="numc">{{ p.valor_parcela|moeda(false) }}</td>
+    <td class="numc">{{ p.valor_baixado|moeda(false) if p.valor_baixado else "—" }}</td>
+    <td class="numc"><b>{{ p.saldo_aberto|moeda(false) }}</b></td>
+    <td>{% if p.status_parcela == "fechado" -%}
+      <span class="chip chip-ok">paga{% if p.data_fechamento %} em {{ p.data_fechamento|data_curta }}{% endif %}</span>
+      <span class="bx">{{ p.motivo_fechamento }}</span>
+    {%- elif (p.dias_atraso or 0) > 0 -%}
+      {{ chip_atraso(p.dias_atraso, p.cor_faixa) }}
+    {%- else -%}
+      <span class="chip" style="--c:var(--ag0)">a vencer</span>
+    {%- endif %}
+    {%- if p.bloqueio_pagamento == "sim" %} <span class="chip chip-bad">bloqueada</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody></table></div>
+</div>
+</details>
+{% endfor %}
+{% else %}
+<div class="cliente"><p class="meta" style="margin:0"><b>Nenhuma nota (NF de entrada) vencida em aberto</b>
+na posição de {{ posicao_de|data_br }}.
+{%- if flags.vencido_nao_nf %} Há {{ flags.vencido_nao_nf|moeda }} de vencido em outros títulos
+(adiantamentos a fornecedor/lançamentos de razão), sem NF para detalhar.{% endif %}</p></div>
+{% endif %}
+
+{% if creditos.abertos or creditos.ncs %}
+<div class="cols">
+  {% if creditos.abertos %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Créditos nossos em aberto <span class="mutd">(dívida do fornecedor conosco)</span></h4>
+    <div class="twrap"><table><thead><tr>
+    <th>Tipo</th><th>Doc.</th><th>Data</th><th class="numc">Idade</th>
+    <th class="numc">Valor</th><th class="numc">Saldo</th>
+    </tr></thead><tbody>
+    {% for c in creditos.abertos %}
+    <tr><td>{{ "pagamento não aplicado" if c.tipo_documento == "pagamento_nao_aplicado"
+               else ("devolução de compra (NC)" if c.tipo_documento == "credito"
+               else ("lançamento de razão" if c.tipo_documento == "lancamento_razao"
+               else c.tipo_documento)) }}</td>
+      <td class="mono">{{ c.numero_documento if c.numero_documento is not none else "—" }}</td>
+      <td>{{ c.data_emissao|data_curta }}</td>
+      <td class="numc">{{ c.dias_atraso }}</td>
+      <td class="numc">{{ (c.valor_parcela|abs)|moeda(false) }}</td>
+      <td class="numc"><b>{{ (c.saldo_aberto|abs)|moeda(false) }}</b></td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    <p class="nfMeta" style="margin-top:8px">Valores exibidos como crédito (positivos).
+    Total: {{ posicao.total_creditos|moeda }}. Abater dos próximos pagamentos antes de desembolsar.</p>
+  </div>
+  {% endif %}
+  {% if creditos.ncs %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Devoluções de compra <span class="mutd">({{ creditos.ncs_qtd }} nota(s) de
+    crédito, {{ creditos.ncs_total|moeda }})</span></h4>
+    <div class="twrap"><table><thead><tr>
+    <th>NC</th><th>Emissão</th><th class="numc">Valor</th><th>Situação</th><th class="numc">Saldo</th>
+    </tr></thead><tbody>
+    {% for n in creditos.ncs %}
+    <tr><td class="mono">{{ n.numero_documento }}</td><td>{{ n.data_emissao|data_curta }}</td>
+      <td class="numc">{{ (n.valor_parcela|abs)|moeda(false) }}</td>
+      <td>{% if n.status_parcela == "aberto" %}<span class="chip chip-bad">aberta</span>
+          {%- else %}<span class="chip chip-ok">fechada</span>
+          <span class="bx">{{ n.motivo_fechamento }} · {{ n.data_fechamento|data_curta }}</span>{% endif %}</td>
+      <td class="numc">{{ (n.saldo_aberto|abs)|moeda(false) }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if recon.linhas %}
+<div class="cliente">
+  <h4 style="margin-top:0">Histórico de reconciliações manuais <span class="mutd">(encontros de contas)</span></h4>
+  <p class="meta">{{ recon.total_qtd|num }} aplicações manuais somando {{ recon.total_valor|moeda }}.
+  Os DOIS lados de um encontro carregam o mesmo dinheiro — não somar com o braço de pagamentos.</p>
+  {{ legenda(recon.legenda) }}
+  <div class="cols">
+    <div class="chartwrap">{{ desenhar(graficos.recon) }}</div>
+    <div><div class="twrap"><table><thead><tr>
+    <th>Ano</th><th>Contrapartida</th><th class="numc">Qtde</th><th class="numc">Valor</th>
+    </tr></thead><tbody>
+    {% for r in recon.linhas %}
+    <tr><td>{{ r.ano }}</td><td>{{ r.contrapartida_encontro }}</td>
+      <td class="numc">{{ r.qtd }}</td><td class="numc">{{ r.valor|moeda(false) }}</td></tr>
+    {% endfor %}
+    <tr class="tr-total"><td>total</td><td>—</td><td class="numc">{{ recon.total_qtd }}</td>
+      <td class="numc">{{ recon.total_valor|moeda(false) }}</td></tr>
+    </tbody></table></div></div>
+  </div>
+</div>
+{% endif %}
+
+{% if eventos.linhas %}
+<div class="cliente">
+  <h4 style="margin-top:0">Histórico da dívida <span class="mutd">(como as notas foram liquidadas)</span></h4>
+  {% if graficos.motivos %}
+  <div class="chartwrap">{{ desenhar(graficos.motivos) }}</div>
+  {% endif %}
+  <details class="nf" style="margin-top:12px">
+    <summary><span class="nfNum">Últimos {{ eventos.linhas|length }} eventos de baixa</span>
+    <span class="nfMeta">de um total de {{ (eventos.pag.qtd + eventos.recon.qtd)|num }}
+    ({{ eventos.pag.qtd|num }} pagamentos · {{ eventos.recon.qtd|num }} reconciliações)</span></summary>
+    <div class="nfBody">
+    <div class="twrap"><table class="nowrap"><thead><tr>
+    <th>Data</th><th>Origem</th><th>Nº origem</th><th>Doc.</th><th class="numc">Valor</th>
+    <th>Banco debitado</th><th>Contrapartida</th>
+    </tr></thead><tbody>
+    {% for e in eventos.linhas %}
+    <tr><td>{{ e.data_baixa|data_curta }}</td><td>{{ e.origem_rotulo }}</td>
+      <td class="mono">{{ e.numero_origem }}</td>
+      <td class="mono">{{ e.numero_documento_baixado if e.numero_documento_baixado is not none else "—" }}</td>
+      <td class="numc">{{ e.valor_aplicado|moeda(false) }}</td>
+      <td class="conta">{{ e.nome_banco_liquidado or "—" }}</td>
+      <td>{{ e.contrapartida_encontro or "—" }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    </div>
+  </details>
+</div>
+{% endif %}
+
+{# ==================================================== SECAO 3 #}
+<h2>3 · Análises e KPIs <span class="mutd">(nosso comportamento de pagamento)</span></h2>
+{% if flags.tem_pagas %}
+<div class="tiles">
+  {{ tile("parcelas pagas", pagas.qtd|num, "", pagas.valor|moeda) }}
+  {{ tile("pagas em dia (valor)", pagas.pct_em_dia_valor|pct, "neg") }}
+  {{ tile("valor pago com atraso (24m)", risco.ultimos_24m.pct_valor_atraso|pct,
+          "crit" if risco.ultimos_24m.pct_valor_atraso > 20 else "") }}
+  {{ tile("atraso longo >30d (hist.)", risco.historico.pct_valor_atraso_30|pct,
+          "", risco.historico.qtd_atraso_30|num ~ " parcela(s)") }}
+  {{ tile("tíquete médio por NF", perfil.ticket_nf|moeda, "",
+          perfil.qtd_nf|num ~ " NFs · " ~ perfil.valor_total|moeda) }}
+</div>
+
+<div class="cols">
+  {% if graficos.atraso_ano %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Atraso médio de pagamento por ano</h4>
+    <div class="chartwrap">{{ desenhar(graficos.atraso_ano) }}</div>
+    <p class="nfMeta" style="margin-top:8px">Média de dias entre vencimento e fechamento
+    (negativo = pagamos antes de vencer).</p>
+  </div>
+  {% endif %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Comportamento por ano</h4>
+    <div class="twrap"><table><thead><tr>
+    <th>Ano</th><th class="numc">Parcelas</th><th class="numc">Valor</th>
+    <th class="numc">Atraso médio</th><th class="numc">Com atraso</th>
+    </tr></thead><tbody>
+    {% for r in pagas.comportamento %}
+    <tr><td>{{ r.ano }}</td><td class="numc">{{ r.qtd|num }}</td>
+      <td class="numc">{{ r.valor|moeda(false) }}</td>
+      <td class="numc {{ 'neg' if r.atraso_medio <= 0 else 'crit' }}">{{ r.atraso_medio|dias_rel }}</td>
+      <td class="numc">{{ r.qtd_atraso|num }} ({{ (r.qtd_atraso / r.qtd * 100)|pct }})</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    {% if pagas.sem_data %}
+    <p class="nfMeta" style="margin-top:8px">{{ pagas.sem_data }} parcela(s) fechada(s) sem data de
+    fechamento ficam fora da média.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if graficos.fluxo %}
+<div class="cliente">
+  <h4 style="margin-top:0">Fluxo mensal — emissões vs. saídas</h4>
+  {{ legenda(legenda_fluxo) }}
+  <div class="chartwrap rolagem">{{ desenhar(graficos.fluxo) }}</div>
+  <p class="nfMeta" style="margin-top:8px">Passe o mouse nos pontos para os valores. As duas séries
+  de saída não se somam sem ressalva: a reconciliação aplica crédito/dinheiro que já saiu
+  on-account e lista os dois lados do encontro.</p>
+</div>
+{% endif %}
+
+<div class="cols">
+  {% if graficos.dist %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Distribuição do atraso de pagamento</h4>
+    <div class="chartwrap">{{ desenhar(graficos.dist) }}</div>
+    <p class="nfMeta" style="margin-top:8px">Parcelas por faixa de atraso no fechamento;
+    "em dia" inclui pagamento antecipado.</p>
+  </div>
+  {% endif %}
+  <div class="cliente">
+    <h4 style="margin-top:0">Contas pagas <span class="mutd">({{ pagas.qtd|num }} parcelas ·
+    {{ pagas.valor|moeda }})</span></h4>
+    <details class="nf">
+      <summary><span class="nfNum">Ver as {{ pagas.linhas|length }} mais recentes</span>
+      {% if pagas.truncado %}<span class="nfMeta">(histórico completo tem {{ pagas.qtd|num }})</span>{% endif %}</summary>
+      <div class="nfBody">
+      <div class="twrap"><table class="nowrap"><thead><tr>
+      <th>NF</th><th>Ref. forn.</th><th>Parc.</th><th>Emissão</th><th>Venc.</th><th>Fechamento</th>
+      <th class="numc">Atraso (d)</th><th class="numc">Valor</th><th class="numc">Dinheiro</th>
+      <th>Motivo</th><th>Método</th>
+      </tr></thead><tbody>
+      {% for r in pagas.linhas %}
+      <tr><td class="mono">{{ r.numero_documento }}</td>
+        <td class="mono">{{ r.referencia_nf or "—" }}</td>
+        <td class="mono">{{ r.numero_parcela }}</td>
+        <td>{{ r.data_emissao|data_curta }}</td><td>{{ r.data_vencimento|data_curta }}</td>
+        <td>{{ r.data_fechamento|data_curta }}</td>
+        <td class="numc">{% if r.atraso_dias is none %}—{% else -%}
+          <span class="{{ 'neg' if r.atraso_dias <= 0 else ('crit' if r.atraso_dias > 30 else '') }}">
+          {{ "%+d"|format(r.atraso_dias) }}</span>{% endif %}</td>
+        <td class="numc">{{ r.valor_parcela|moeda(false) }}</td>
+        <td class="numc">{{ r.valor_baixado_dinheiro|moeda(false) if r.valor_baixado_dinheiro else "—" }}</td>
+        <td>{{ r.motivo_fechamento }}</td><td>{{ r.metodo_rotulo }}</td></tr>
+      {% endfor %}
+      </tbody></table></div>
+      </div>
+    </details>
+  </div>
+</div>
+{% else %}
+<div class="cliente"><p class="meta" style="margin:0">Fornecedor sem histórico de parcelas pagas —
+os indicadores de comportamento não se aplicam.</p></div>
+{% endif %}
+
+{# ==================================================== SECAO 4 #}
+<h2>4 · Contas a pagar ainda não vencidas <span class="mutd">(desembolso futuro)</span></h2>
+{% if a_vencer.resumo %}
+{% set av = a_vencer.resumo %}
+<div class="tiles">
+  {{ tile("total a vencer", av.total|moeda) }}
+  {{ tile("parcelas", av.qtd|num, "", "em " ~ av.qtd_nf ~ " NFs") }}
+  {{ tile("vence em até 30 dias", av.v30|moeda, "", av.pct30|pct(0) ~ " do a vencer") }}
+  {{ tile("vence em até 60 dias", av.v60|moeda, "", av.pct60|pct(0) ~ " do a vencer") }}
+  {{ tile("último vencimento", av.ultimo|data_br) }}
+</div>
+<div class="cols">
+  <div class="cliente">
+    <h4 style="margin-top:0">Cronograma de desembolso por mês de vencimento</h4>
+    <div class="chartwrap">{{ desenhar(graficos.av_cron) }}</div>
+    <div class="twrap" style="margin-top:10px"><table><thead><tr>
+    <th>Método</th><th class="numc">Parc.</th><th class="numc">Saldo</th>
+    </tr></thead><tbody>
+    {% for m in av.por_metodo %}
+    <tr><td>{{ m.metodo }}</td><td class="numc">{{ m.qtd }}</td>
+      <td class="numc">{{ m.saldo|moeda(false) }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  </div>
+  <div class="cliente">
+    <h4 style="margin-top:0">Leitura de compromissos</h4>
+    <ul class="notas" style="margin:0">
+    <li><b>Próximo desembolso:</b> {{ av.primeiro|data_br }}
+    ({{ posicao.valor_proxima_parcela|moeda }}). Programar o pagamento com antecedência.</li>
+    {% if flags.tem_creditos %}
+    <li><b>Antes de pagar, abater os créditos:</b> há {{ posicao.total_creditos|moeda }} nossos
+    com o fornecedor (devoluções/pagamentos não aplicados) — aplicar via encontro de contas
+    reduz o desembolso.</li>
+    {% endif %}
+    {% if flags.tem_vencido %}
+    <li><b>Atenção:</b> já há {{ posicao.total_vencido|moeda }} vencidos com este fornecedor —
+    NFs com parcela futura e parcela irmã vencida são as principais candidatas a engordar o
+    atraso (e a travar o fornecimento).</li>
+    {% endif %}
+    {% if flags.tem_pagas %}
+    <li><b>Base histórica:</b> pagamos {{ (100 - risco.ultimos_24m.pct_valor_atraso)|pct }} do valor
+    sem atraso e só {{ risco.ultimos_24m.pct_valor_atraso_30|pct }} passa de 30 dias
+    (últimos 24 meses).</li>
+    {% endif %}
+    </ul>
+  </div>
+</div>
+<div class="cliente">
+  <h4 style="margin-top:0">Parcelas a vencer <span class="mutd">(lista completa)</span></h4>
+  {% if a_vencer.truncado %}
+  <div class="aviso">Lista limitada às {{ a_vencer.linhas|length }} parcelas mais próximas do vencimento.</div>
+  {% endif %}
+  <div class="twrap"><table><thead><tr>
+  <th>NF</th><th>Ref. forn.</th><th>Parc.</th><th>Emissão</th><th>Venc.</th>
+  <th class="numc">Dias p/ vencer</th><th class="numc">Saldo</th><th>Método</th>
+  </tr></thead><tbody>
+  {% for p in a_vencer.linhas %}
+  <tr><td class="mono">{{ p.numero_documento if p.numero_documento is not none else "—" }}</td>
+    <td class="mono">{{ p.referencia_nf or "—" }}</td>
+    <td class="mono">{{ p.numero_parcela }}</td>
+    <td>{{ p.data_emissao|data_curta }}</td><td>{{ p.data_vencimento|data_curta }}</td>
+    <td class="numc">{{ p.dias_ate_vencer }}</td>
+    <td class="numc"><b>{{ p.saldo_aberto|moeda(false) }}</b></td>
+    <td>{{ p.metodo_rotulo }}{% if p.bloqueio_pagamento == "sim" %}
+      <span class="chip chip-bad">bloqueada</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+</div>
+{% else %}
+<div class="tiles">
+  {{ tile("total a vencer", 0|moeda) }}
+  {{ tile("próximo desembolso", "—", "", "não há parcelas futuras") }}
+  {% if flags.tem_pagas %}
+  {{ tile("expectativa de atraso (24m)", risco.ultimos_24m.pct_valor_atraso|pct, "",
+          "do valor costuma fechar com atraso") }}
+  {{ tile("atraso longo >30d (24m)", risco.ultimos_24m.pct_valor_atraso_30|pct) }}
+  {% endif %}
+</div>
+<div class="cliente">
+  <ul class="notas" style="margin:0">
+  <li><b>Não existe desembolso futuro contratado</b> — nenhuma parcela nasce "a vencer". O
+  compromisso de curto prazo se mede pela velocidade de liquidação do vencido e pelas novas compras.</li>
+  {% if flags.tem_pagas and flags.tem_vencido %}
+  <li><b>Previsão de liquidação do estoque vencido</b> (base 24 meses):
+  {{ (100 - risco.ultimos_24m.pct_valor_atraso)|pct }} do valor costuma ser pago sem atraso relevante
+  e só {{ risco.ultimos_24m.pct_valor_atraso_30|pct }} passa de 30 dias.</li>
+  {% endif %}
+  </ul>
+</div>
+{% endif %}
+
+{# ==================================================== APENDICE #}
+<h2>Apêndice · metodologia</h2>
+<div class="cliente">
+  <ul class="notas" style="margin:0">
+  <li><b>Fontes:</b> <span class="mono">mart_financeiro.fato_contas_a_pagar</span> (grão parcela;
+  saldo canônico via PaidToDate), <span class="mono">fato_baixas_contas_a_pagar</span> (braços
+  pagamento e reconciliação manual na conta do fornecedor) e
+  <span class="mono">mart_comum.dim_parceiro</span>, no SAP_MIRROR (DW atualizado de hora em hora).</li>
+  <li><b>Definições:</b> vencida = NF de entrada aberta com dias_atraso &gt; 0 (nós em atraso);
+  a vencer = dívida aberta na faixa "a vencer"; paga = parcela de NF fechada; créditos (devoluções,
+  pagamentos não aplicados) exibidos como valores positivos. Análises de carteira agregada excluem
+  intercompany (grupos 111/119). Juros/desconto por baixa vêm de UDFs mortas na origem — encargos
+  reais saem do razão e não aparecem aqui.</li>
+  <li><b>Limites do relatório:</b> tabelas de vencidas/a vencer até 500 parcelas, dossiê até 40 NFs,
+  contas pagas até 300 linhas, eventos de baixa até 40 — estouros são sinalizados na própria seção.</li>
+  </ul>
+</div>
+
+<footer>
+Relatório gerado em {{ gerado_em }} pelo JARVIS (tool relatorio_contas_a_pagar) · DW Fast
+(SAP_MIRROR, somente leitura) · documento interno; pode conter dados pessoais (LGPD) —
+não redistribuir fora do financeiro.
+</footer>
+
+</div>
+</body>
+</html>
