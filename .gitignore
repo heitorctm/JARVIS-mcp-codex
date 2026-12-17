@@ -1,0 +1,27 @@
+﻿# Credenciais
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Arquivos gerados
+exports/
+output/
+*.tmp
+
+# Sistema
+Thumbs.db
+.DS_Store
