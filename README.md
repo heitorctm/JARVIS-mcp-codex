@@ -5,6 +5,14 @@ com as 30 ferramentas da variante Fast completa, incluindo
 `validar_chave_unica` e `comparar_schemas`. O Codex inicia o Python da
 `.venv` deste projeto. A instalação do Claude é independente.
 
+## Compatibilidade com as marts da Fast
+
+O relatório de comissões lê `mart_vendas.fato_comissoes_eventos` para o valor original e
+os totais de cada evento por NF. Os itens permanecem em `mart_vendas.fato_comissoes`.
+Atualize o projeto dbt antes de ativar esta versão do servidor. Os relatórios de contas a pagar e a receber
+somam todas as parcelas de dívida em aberto do primeiro dia a vencer. O catálogo omite a
+estimativa de linhas das views sem partição própria.
+
 ## Ativar nesta máquina
 
 1. Use um login do SQL Server com permissão **somente de leitura**. As permissões

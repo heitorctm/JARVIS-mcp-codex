@@ -418,10 +418,11 @@ def _q_a_vencer_agg(cod: str):
         SELECT metodo_pagamento AS metodo, COUNT(*) AS qtd, SUM(saldo_aberto) AS saldo
         FROM {_FATO} WHERE codigo_parceiro=? AND {_A_VENCER}
         GROUP BY metodo_pagamento ORDER BY SUM(saldo_aberto) DESC""", (cod,))
-    # valor da próxima parcela (a de menor vencimento) — não pode vir de lista truncada
+    # Soma de todos os títulos do próximo vencimento, inclusive os fora da lista paginada.
     prox = _linhas(f"""
-        SELECT TOP 1 saldo_aberto FROM {_FATO}
-        WHERE codigo_parceiro=? AND {_A_VENCER} ORDER BY data_vencimento, id_parcela""", (cod,))
+        SELECT TOP 1 SUM(saldo_aberto) AS saldo_aberto FROM {_FATO}
+        WHERE codigo_parceiro=? AND {_A_VENCER}
+        GROUP BY data_vencimento ORDER BY data_vencimento""", (cod,))
     return agg, cronograma, por_metodo, (_f0(prox[0]["saldo_aberto"]) if prox else None)
 
 

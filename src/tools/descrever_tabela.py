@@ -20,7 +20,7 @@ def descrever_tabela(tabela: str, incluir_amostra: bool = True) -> Dict[str, Any
         tabela: 'schema.tabela' (ex: 'raw_sap.OINV') ou só 'tabela'. Sem schema,
             resolve sozinho se o nome existir em 1 schema; se existir em 2+
             (ex: 'de_para_lojas'), pede desambiguação com 'schema.tabela'.
-        incluir_amostra: se True (padrão), traz top 5 linhas + contagem total
+        incluir_amostra: se True (padrão), traz top 5 linhas e estimativa de linhas quando disponível
 
     Retorna metadados estruturais + amostra de dados pra evitar adivinhação de coluna.
     Inclui a documentação do modelo dbt persistida no banco: `descricao_tabela` e o
@@ -169,8 +169,10 @@ def descrever_tabela(tabela: str, incluir_amostra: bool = True) -> Dict[str, Any
 
         try:
             rowcount = execute_query(rowcount_query, (table_name, schema))
-            if rowcount:
-                resultado["total_linhas_aproximado"] = int(rowcount[0]["total_linhas"] or 0)
+            # Views não têm partição própria. Omitir a estimativa evita indicar zero
+            # para uma view com dados e evita um COUNT custoso na consulta de metadados.
+            if rowcount and rowcount[0]["total_linhas"] is not None:
+                resultado["total_linhas_aproximado"] = int(rowcount[0]["total_linhas"])
         except Exception:
             pass
 

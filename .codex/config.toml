@@ -4,3 +4,8 @@ args = ["-X", "utf8", "src/server.py"]
 cwd = 'C:\fast\repos_exemplos\JARVIS-mcp-codex'
 startup_timeout_sec = 45
 tool_timeout_sec = 360
+
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+http_headers_helper = 'C:\fast\repos_exemplos\JARVIS-mcp-codex\.venv\Scripts\python.exe -I -B C:\fast\repos_exemplos\JARVIS-mcp-codex\scripts\context7_auth.py --headers'
+startup_timeout_sec = 30

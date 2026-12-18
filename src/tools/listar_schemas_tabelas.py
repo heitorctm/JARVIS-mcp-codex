@@ -16,8 +16,8 @@ def listar_schemas_tabelas() -> List[Dict[str, Any]]:
 
     Use primeiro quando explorar o DW. Os schemas seguem o padrão do dbt:
     raw → stg → int_<dominio> → mart_<dominio>. A camada stg é materializada
-    como VIEW; raw/int como BASE TABLE; mart como BASE TABLE, ou VIEW quando só
-    copia uma int (ex.: `dim_parceiro`) — a coluna `tipo` distingue.
+    como VIEW. Nas camadas int e mart, a coluna tipo identifica VIEW ou BASE TABLE.
+    Para consultas de negócio, use os objetos públicos em mart_<dominio>.
 
     Não há whitelist na aplicação: o que aparece aqui é exatamente o que o
     usuário do banco tem permissão de enxergar.

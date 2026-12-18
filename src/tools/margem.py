@@ -77,7 +77,7 @@ def margem(
     - **Não capta bonificação de fornecedor**: margem pode vir negativa e a venda
       ainda ser lucrativa — é esperado, não erro.
     - Custo placeholder 1,00 na lista no dia da venda → margens perto de 100% são suspeitas.
-    - Distinta de lucro_bruto (que usa custo de estoque INMPrice).
+    - O custo de estoque INMPrice fica reservado à auditoria.
 
     Args:
         agrupar_por: 'total' (número único do período), 'mes', 'loja', 'vendedor',

@@ -11,8 +11,7 @@ O template `comissoes.html.j2` consome o dict devolvido por `montar_contexto()`
 
 Semântica canônica (ver docs do DW / schema.yml da fato_comissoes):
 - corte de período SEMPRE por `data_evento` (competência de CAIXA — nunca data da NF);
-- `valor_evento` repete em cada linha da NF do MESMO evento — somar 1x por evento
-  (grão do evento: tipo_evento × origem × doc_entry_origem × sequencia_origem × doc_entry);
+- a view fato_comissoes_eventos traz o valor original e os totais por evento × NF.
 - `fracao_linha` e `percentual_comissao` são taxas — nunca somar; `percentual_comissao`
   já vem como fração (0.02 = 2%) — exibir ×100;
 - `base_comissao` e `valor_comissao` são os somáveis (Σ base por evento = valor_evento,
@@ -84,6 +83,7 @@ _MESES_PT = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
              "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
 _FATO = "mart_vendas.fato_comissoes"
+_EVENTOS = "mart_vendas.fato_comissoes_eventos"
 # Espelhos mart dos tijolos de comissão (o relatório lê só de mart_*: o usuário read-only
 # enxerga mart por GRANT de SCHEMA, que sobrevive ao rebuild do dbt — o GRANT por objeto no
 # int sumia a cada DROP+CREATE). wide_comissao_clawback e dim_comissao_taxa são espelhos 1:1.
@@ -104,7 +104,7 @@ _WV = f"codigo_funcionario=? AND data_evento>=? AND data_evento<? AND {_SEM_IC}"
 # `eh_intercompany` — que `_BAIXAS` também tem, com a definição do financeiro, 111 e 119 —
 # ligue em silêncio à tabela EXTERNA se a fato algum dia não tiver a coluna).
 _WV_F = f"f.codigo_funcionario=? AND f.data_evento>=? AND f.data_evento<? AND {_SEM_IC_F}"
-# Chave do GRÃO DE EVENTO (valor_evento repete por linha — distinct sobre isto).
+# Chave do evento associado à NF para contar eventos na fato de linhas.
 _CHAVE_EVENTO = "CONCAT(tipo_evento,'|',origem_evento,'|',doc_entry_origem,'|',sequencia_origem,'|',doc_entry)"
 # Lista SQL dos tipos POSITIVOS (créditos/abatimentos dos KPIs são por TIPO de
 # evento — o subtítulo do tile promete "cancelamentos, estornos e clawbacks",
@@ -320,36 +320,30 @@ def _q_kpis(p: tuple) -> Dict[str, Any]:
 
 
 def _q_por_tipo(p: tuple) -> List[Dict[str, Any]]:
-    """Composição por tipo de evento: qtd/valor no grão de EVENTO (1x por evento)
-    + base/comissão no grão de linha (somáveis)."""
+    """Soma os totais de cada evento e NF uma única vez, inclusive em estornos."""
     eventos = _linhas(f"""
-        SELECT tipo_evento, COUNT(*) AS qtd_eventos, SUM(valor_evento) AS valor_eventos
-        FROM (SELECT DISTINCT tipo_evento, origem_evento, doc_entry_origem,
-                     sequencia_origem, doc_entry, valor_evento
-              FROM {_FATO} WHERE {_WV}) e
+        SELECT tipo_evento, COUNT(*) AS qtd_eventos, SUM(valor_evento) AS valor_eventos,
+               SUM(base_comissao) AS base, SUM(valor_comissao) AS comissao
+        FROM {_EVENTOS} WHERE {_WV}
         GROUP BY tipo_evento""", p)
-    somas = _linhas(f"""
-        SELECT tipo_evento, SUM(base_comissao) AS base, SUM(valor_comissao) AS comissao
-        FROM {_FATO} WHERE {_WV} GROUP BY tipo_evento""", p)
     ev = {r["tipo_evento"]: r for r in eventos}
-    so = {r["tipo_evento"]: r for r in somas}
     linhas = []
     # ORDEM_TIPOS primeiro; tipos DESCONHECIDOS (um futuro 8o tipo no dbt) entram
     # ao fim com rótulo fallback — nunca somem em silêncio (a linha de total vem
     # dos KPIs, que somam TUDO; omitir um tipo faria a tabela não fechar).
-    extras = sorted((set(ev) | set(so)) - set(ORDEM_TIPOS))
+    extras = sorted(set(ev) - set(ORDEM_TIPOS))
     for t in ORDEM_TIPOS + extras:
-        if t not in ev and t not in so:
+        if t not in ev:
             continue
         linhas.append({
             "tipo": t,
             "rotulo": ROTULOS_EVENTO.get(t, t),
             "rotulo_curto": ROTULOS_EVENTO_CURTO.get(t, t),
             "positivo": t in EVENTOS_POSITIVOS,
-            "qtd_eventos": int(ev.get(t, {}).get("qtd_eventos") or 0),
-            "valor_eventos": _f0(ev.get(t, {}).get("valor_eventos")),
-            "base": _f0(so.get(t, {}).get("base")),
-            "comissao": _f0(so.get(t, {}).get("comissao")),
+            "qtd_eventos": int(ev[t].get("qtd_eventos") or 0),
+            "valor_eventos": _f0(ev[t].get("valor_eventos")),
+            "base": _f0(ev[t].get("base")),
+            "comissao": _f0(ev[t].get("comissao")),
         })
     return linhas
 
@@ -379,18 +373,11 @@ def _q_nf_attrs(p: tuple) -> List[Dict[str, Any]]:
 def _q_eventos(p: tuple) -> List[Dict[str, Any]]:
     """Todos os eventos do vendedor na competência, no grão de EVENTO × NF."""
     return _linhas(f"""
-        SELECT doc_entry, tipo_evento, origem_evento, doc_entry_origem,
-               sequencia_origem,
-               MAX(numero_origem) AS numero_origem,
-               MAX(data_evento) AS data_evento,
-               MAX(numero_parcela) AS numero_parcela,
-               MAX(valor_evento) AS valor_evento,
-               SUM(base_comissao) AS base, SUM(valor_comissao) AS comissao,
-               COUNT(*) AS linhas,
-               MAX(eh_data_futura) AS eh_data_futura
-        FROM {_FATO} WHERE {_WV}
-        GROUP BY doc_entry, tipo_evento, origem_evento, doc_entry_origem, sequencia_origem
-        ORDER BY doc_entry, MAX(data_evento), tipo_evento""", p)
+        SELECT doc_entry, tipo_evento, origem_evento, doc_entry_origem, sequencia_origem,
+               numero_origem, data_evento, numero_parcela, valor_evento, base_comissao AS base,
+               valor_comissao AS comissao, linhas, eh_data_futura
+        FROM {_EVENTOS} WHERE {_WV}
+        ORDER BY doc_entry, data_evento, tipo_evento, doc_entry_origem, sequencia_origem""", p)
 
 
 def _q_linhas_nf(p: tuple) -> List[Dict[str, Any]]:

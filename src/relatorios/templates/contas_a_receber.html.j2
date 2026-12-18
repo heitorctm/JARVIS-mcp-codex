@@ -46,7 +46,7 @@ Todas as secoes degradam com elegancia quando o cliente nao tem o estado
           (vencidas.kpis.atraso_ponderado|round(1)|string|replace(".", ",") ~ " dias") if vencidas.kpis else "—",
           "", "das vencidas em aberto" if vencidas.kpis else "") }}
   {{ tile("próxima parcela", posicao.proxima_parcela_em|data_curta if posicao.proxima_parcela_em else "—",
-          "", posicao.valor_proxima_parcela|moeda if posicao.valor_proxima_parcela else "") }}
+          "", posicao.valor_proxima_parcela|moeda if posicao.valor_proxima_parcela is not none else "") }}
   {% if contexto_mercado.rank_devido %}
   {{ tile("ranking de mercado", contexto_mercado.rank_devido ~ "º", "", "por dívida total (sem intercompany)") }}
   {% else %}
@@ -458,7 +458,7 @@ os indicadores de comportamento não se aplicam.</p></div>
     (últimos 24 meses).</li>
     {% endif %}
     <li><b>Próximo vencimento:</b> {{ av.primeiro|data_br }}
-    ({{ posicao.valor_proxima_parcela|moeda }}). Se não liquidar, antecipar a conversa de cobrança.</li>
+    (total do dia {{ posicao.valor_proxima_parcela|moeda }}). Se não liquidar, antecipar a conversa de cobrança.</li>
     {% if flags.tem_vencido %}
     <li><b>Atenção:</b> o cliente já tem {{ posicao.total_vencido|moeda }} vencidos — NFs com parcela
     futura e parcela irmã vencida são as principais candidatas a engordar o vencido.</li>

@@ -403,10 +403,8 @@ GLOSSARIO_NEGOCIO: Dict[str, Dict[str, Any]] = {
             "MARGEM: na fato_vendas a DEVOLUÇÃO vem com margem e custo NULL (devolução não é venda) — "
             "considere isso ao agregar. Custo placeholder 1,00 na lista também infla a margem (~100%). "
             "Como não capta bonificação de fornecedor, a margem pode vir NEGATIVA em vendas abaixo do "
-            "custo de lista — não é bug. CUIDADO com lucro_bruto / custo_total (custo de ESTOQUE): o "
-            "custo de estoque vem POLUÍDO da fonte (igual ao preço de venda em ~83% das linhas; "
-            "lucro_bruto ~87% zero) — a medida canônica de margem é margem_contribuicao_valor; a "
-            "devolução MANTÉM lucro_bruto/custo_total (estorno de lucro). Margem agregada "
+            "custo de lista — não é bug. A margem comercial usa margem_contribuicao_valor. "
+            "Margem agregada "
             "(média/período/por dimensão) = SUM(margem_contribuicao_valor) / SUM(total_linha) "
             "(a tool 'margem', onde estiver disponível, entrega a soma, o total e o %)."
         ),

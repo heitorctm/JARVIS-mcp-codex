@@ -49,7 +49,7 @@ Todas as secoes degradam com elegancia quando o fornecedor nao tem o estado
           (vencidas.kpis.atraso_ponderado|round(1)|string|replace(".", ",") ~ " dias") if vencidas.kpis else "—",
           "", "das vencidas em aberto" if vencidas.kpis else "") }}
   {{ tile("próximo desembolso", posicao.proxima_parcela_em|data_curta if posicao.proxima_parcela_em else "—",
-          "", posicao.valor_proxima_parcela|moeda if posicao.valor_proxima_parcela else "") }}
+          "", posicao.valor_proxima_parcela|moeda if posicao.valor_proxima_parcela is not none else "") }}
   {% if contexto_carteira.rank_devido %}
   {{ tile("ranking na carteira", contexto_carteira.rank_devido ~ "º", "", "maior fornecedor por dívida aberta (sem intercompany)") }}
   {% else %}
@@ -475,7 +475,7 @@ os indicadores de comportamento não se aplicam.</p></div>
     <h4 style="margin-top:0">Leitura de compromissos</h4>
     <ul class="notas" style="margin:0">
     <li><b>Próximo desembolso:</b> {{ av.primeiro|data_br }}
-    ({{ posicao.valor_proxima_parcela|moeda }}). Programar o pagamento com antecedência.</li>
+    (total do dia {{ posicao.valor_proxima_parcela|moeda }}). Programar o pagamento com antecedência.</li>
     {% if flags.tem_creditos %}
     <li><b>Antes de pagar, abater os créditos:</b> há {{ posicao.total_creditos|moeda }} nossos
     com o fornecedor (devoluções/pagamentos não aplicados) — aplicar via encontro de contas

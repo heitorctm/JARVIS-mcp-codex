@@ -16,6 +16,13 @@ para MAXSTEEL, LOG EXPRESS ou BASE_DNV.
   SAP HANA direto ou via `OPENQUERY` exige autorização explícita separada.
   Não consulte dados na inicialização. Evite amostras e dados pessoais desnecessários.
 
+## Documentação técnica
+
+Para dúvidas de bibliotecas e frameworks, use o MCP externo `context7` com
+`resolve-library-id` e `query-docs`. Confira a versão instalada e indique diferenças
+em relação à atual quando relevantes. Envie só perguntas técnicas genéricas.
+Nunca envie credenciais, dados da empresa, código privado ou SQL interno.
+
 ## Antes de responder sobre o negócio
 
 1. Leia a seção pertinente de [docs/fast.md](docs/fast.md). Consulte a regra
