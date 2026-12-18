@@ -75,7 +75,8 @@ GLOSSARIO_NEGOCIO: Dict[str, Dict[str, Any]] = {
     "estoque_saude": {
         "titulo": "Saúde do estoque — farol, cobertura, giro e sentinelas",
         "regra": (
-            "mart_estoque.fato_estoque é a posição ATUAL (snapshot), grão item×depósito. NUNCA some "
+            "Para saídas físicas consulte estoque_movimentacao. Para saldos passados consulte historicos.\n"
+            "mart_estoque.fato_estoque é a posição ATUAL, grão item×depósito. NUNCA some "
             "depósitos (cada um tem giro próprio). A saúde é medida por COBERTURA, não por giro:\n"
             "  • giro_30d/60d/90d são ~97% NULL (só calculados onde há base) — prefira "
             "cobertura_dias_30d/60d/90d (a de 90d é a oficial).\n"
@@ -93,6 +94,41 @@ GLOSSARIO_NEGOCIO: Dict[str, Dict[str, Any]] = {
             "custo_xml_confiavel='sim' (ver tópico placeholders)."
         ),
         "fonte": "mart_estoque.fato_estoque (farol_cobertura / cobertura_dias_90d)",
+    },
+    "estoque_movimentacao": {
+        "titulo": "Entradas e saídas físicas de material por item e depósito",
+        "regra": (
+            "Use executar_select em mart_estoque.fato_movimentacao_estoque. Cada numero_transacao "
+            "identifica um movimento do SAP. Filtre data_movimento e agrupe por codigo_item, "
+            "unidade_medida, codigo_deposito e categoria_movimento. Para saídas brutas use "
+            "SUM(quantidade_saida). Para variação líquida use SUM(variacao_fisica), entrada menos "
+            "saída, incluindo estornos. Lançamentos só de valor têm ambas as quantidades zeradas. "
+            "Separe transferências internas (categoria_movimento='transferencia') das vendas. "
+            "Uma queda do saldo entre duas observações pode esconder entradas e saídas no intervalo."
+        ),
+        "fonte": "mart_estoque.fato_movimentacao_estoque",
+    },
+    "historicos": {
+        "titulo": "Posição observada em uma data de corte e evolução de cadastros, preços e carteiras",
+        "regra": (
+            "Confira a view com descrever_tabela(incluir_amostra=false). Use só os dados autorizados "
+            "e necessários. Cada histórico começa na primeira captura. Mudanças tardias aparecem "
+            "quando detectadas e estados intermediários podem faltar. Antes de somar ou juntar, "
+            "filtre cada histórico pelo mesmo instante @corte (horário de Brasília no SQL Server) "
+            "com observado_desde <= @corte AND (observado_ate > @corte OR observado_ate IS NULL).\n"
+            "• mart_estoque.historico_estoque guarda saldos por item e depósito, inclusive reservas.\n"
+            "• mart_vendas.historico_pedidos_venda e mart_compras.historico_pedidos_compra guardam "
+            "doc_entry e numero_linha, inclusive em cancelamentos. Verifique cancelado, status_documento, "
+            "status_linha e quantidade_aberto. Queda de saldo por si só não comprova atendimento.\n"
+            "• mart_vendas.historico_orcamentos guarda o cabeçalho. Considere data_validade além "
+            "do status. Some total_documento_sap uma vez por doc_entry, antes de cruzar com itens.\n"
+            "• mart_financeiro.historico_carteira_parcelas exige separar lado_financeiro='pagar' "
+            "de lado_financeiro='receber'. Para pagamentos ou recebimentos use as fatos de baixas.\n"
+            "• mart_comum.historico_item e mart_comum.historico_parceiro guardam atributos cadastrais. "
+            "mart_comum.historico_precos_lista traz preço por item e lista, exceto a lista XML 178. "
+            "mart_comum.historico_lista_preco traz numero_lista_base e fator_bdi por lista."
+        ),
+        "fonte": "Views historico_* em mart_estoque, mart_vendas, mart_compras, mart_financeiro e mart_comum",
     },
     "estoque_posicao_diaria": {
         "titulo": "Posição diária de VALOR do estoque por depósito (retroativa)",
@@ -125,6 +161,7 @@ GLOSSARIO_NEGOCIO: Dict[str, Dict[str, Any]] = {
     "precos_lista": {
         "titulo": "Preço tabelado por item×lista (catálogo + BDI + praticado)",
         "regra": (
+            "Para mudanças de preço, lista base ou BDI ao longo do tempo consulte historicos.\n"
             "O preço TABELADO de cada item em cada lista de preço vive em "
             "mart_comum.wide_precos_lista (grão item×lista, ~197 mil pares; só itens válidos com "
             "preco_lista > 0). Pergunta tipo 'lista de preços da tabela 21' = "

@@ -45,6 +45,10 @@ Leia `dominios.md` e, para divergências, `armadilhas.md`.
   valor em `fato_posicao_estoque_diaria` por dia e depósito. Não deduza loja
   de venda ou compra pelo depósito. Confira `estoque_saude`, `estoque_posicao_diaria`
   e `placeholders` para distinguir valor a custo XML e custo SAP.
+- Saídas físicas em `mart_estoque.fato_movimentacao_estoque` por `data_movimento`.
+  Some `quantidade_saida` por item, unidade, depósito e categoria. Separe as
+  transferências internas. Para o fluxo líquido some `variacao_fisica`.
+  Consulte `estoque_movimentacao` no glossário.
 - Compras em `mart_compras.fato_compras` por `data_competencia`. A devolução já
   abate. Confira as flags comercial e intercompany. Para impostos de saída use
   `mart_fiscal.fato_nf_saida` e `fiscal_saida`. A emissão fiscal usa `data` (DocDate).
@@ -66,6 +70,25 @@ Leia `dominio-financeiro.md` ou `dre-por-loja.md`. Tópicos: `contas_a_receber`,
   (CO) e centro de custo (CC) são dimensões distintas. CO não é pedido de compra.
   O relatório já inclui os rateios. Em SQL, `fato_dre_rateios` fica separada de
   `fato_dre_lojas`. Só entram linhas com `situacao='atribuida'`. O mês não tem ano.
+
+## Posição em uma data de corte
+
+Consulte `historicos` no glossário e confirme a publicação das views sem amostras.
+As versões começam na primeira captura de cada fonte. Uma correção tardia aparece
+quando detectada. Use o horário de Brasília do SQL Server. Antes de agregar ou
+juntar, aplique a cada histórico o mesmo corte com
+`observado_desde <= @corte AND (observado_ate > @corte OR observado_ate IS NULL)`.
+
+- `mart_estoque.historico_estoque` guarda a posição por item e depósito.
+- `mart_vendas.historico_pedidos_venda` e `mart_compras.historico_pedidos_compra`
+  incluem cancelamentos e distinguem as linhas por `doc_entry` e `numero_linha`.
+  Em `mart_vendas.historico_orcamentos`, confira a validade e conte o total SAP
+  uma vez por cabeçalho.
+- Em `mart_financeiro.historico_carteira_parcelas`, separe `lado_financeiro='pagar'`
+  de `lado_financeiro='receber'` antes de somar saldos.
+- No `mart_comum`, use `historico_item` e `historico_parceiro` para atributos,
+  `historico_precos_lista` para preços por item e lista (exceto XML 178) e
+  `historico_lista_preco` para a lista base e o fator BDI.
 
 ## Atualização e diagnóstico
 
